@@ -1,6 +1,6 @@
 'use strict';
-window.__app = 10;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
-const KEYS = { cards: 'hanzi-cards-v1', stats: 'hanzi-stats-v1', set: 'hanzi-settings-v1', lessons: 'hanzi-lessons-v1' };
+window.__app = 11;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
+const KEYS = { cards: 'hanzi-cards-v1', stats: 'hanzi-stats-v1', set: 'hanzi-settings-v1', lessons: 'hanzi-lessons-v1', udecks: 'hanzi-userdecks-v1' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -38,6 +38,7 @@ function norm(c) {
   return { id: c.id || uid(), hanzi: String(c.hanzi), pinyin: String(c.pinyin), ru: String(c.ru ?? (dt && dt.ru) ?? ''),
     tr: dt || c.tr || undefined, trUser: c.trUser || undefined,
     example: c.example ? String(c.example) : '', deck: c.deck || '', created: c.created || Date.now(),
+    udecks: Array.isArray(c.udecks) && c.udecks.length ? c.udecks : undefined,   // принадлежность к своим колодам
     known: !!(c.known ?? c.reps > 0), knownRev: !!c.knownRev };
 }
 let cards = read(KEYS.cards, []).map(norm);
@@ -60,6 +61,14 @@ function tx(c) {
   const l = settings.lang;
   return (c.trUser && c.trUser[l]) || (c.tr && c.tr[l]) || c.ru || (c.tr && (c.tr.ru || Object.values(c.tr)[0])) || '';
 }
+
+/* ---------- Свои колоды: данные ---------- */
+let userDecks = read(KEYS.udecks, []);              // [{ id: 'u_…', name, created }]; у карточки — c.udecks = [id, …]
+if (!Array.isArray(userDecks)) userDecks = [];
+const saveUserDecks = () => write(KEYS.udecks, userDecks);
+const udeckName = id => (userDecks.find(d => d.id === id) || {}).name || '';
+const isUDeck = k => typeof k === 'string' && k.startsWith('u_');
+const deckMatch = (c, key) => key === 'all' || (key === 'own' ? !c.deck : isUDeck(key) ? (c.udecks || []).includes(key) : c.deck === key);
 
 function log(f, n = 1) {
   const d = (stats.days[dayKey()] ??= { reviews: 0, again: 0, newCount: 0, writes: 0, mistakes: 0 });
@@ -118,10 +127,10 @@ function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
-const inDeck = c => settings.deck === 'all' || (settings.deck === 'own' ? !c.deck : c.deck === settings.deck);
+const inDeck = c => deckMatch(c, settings.deck);
 function fillDeckFilter() {
   const opts = [['all', tt('Все карточки')], ['own', tt('Мои карточки')],
-    ...DECKS.filter(d => cards.some(c => c.deck === d.id)).map(d => [d.id, L(d.title)])];
+    ...DECKS.filter(d => cards.some(c => c.deck === d.id)).map(d => [d.id, L(d.title)]), ...userDecks.map(d => [d.id, d.name])];
   if (!opts.some(o => o[0] === settings.deck)) settings.deck = 'all';
   $('#deckFilter').innerHTML = opts.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
   $('#deckFilter').value = settings.deck;
@@ -376,11 +385,13 @@ function finishWrite() {
 let editingId = null;
 const deckShort = id => (DECKS.find(d => d.id === id) || {}).short || '';
 const statusOf = c => `<span class="chip${c.known ? ' on' : ''}">${tt('Узнаю')}</span><span class="chip rev${c.knownRev ? ' on' : ''}">${tt('Вспоминаю')}</span>`
-  + (c.deck ? `<span class="chip deck">${esc(deckShort(c.deck))}</span>` : '');
+  + (c.deck ? `<span class="chip deck">${esc(deckShort(c.deck))}</span>` : '')
+  + (c.udecks || []).map(id => udeckName(id)).filter(Boolean).map(n => `<span class="chip udeck">${esc(n)}</span>`).join('');
 function renderList() {
   updateCount();
   const q = $('#search').value.trim().toLowerCase();
-  const items = cards.filter(c => !q || [c.hanzi, c.pinyin, tx(c), c.ru, c.example].some(v => (v || '').toLowerCase().includes(q)));
+  fillListDeck();
+  const items = cards.filter(c => deckMatch(c, listDeck) && (!q || [c.hanzi, c.pinyin, tx(c), c.ru, c.example].some(v => (v || '').toLowerCase().includes(q))));
   $('#list').innerHTML = items.length ? items.map(c => `
     <li class="item${c.known ? ' k' : ''}${c.knownRev ? ' r' : ''}${selectMode ? ' pickable' : ''}${selected.has(c.id) ? ' picked' : ''}" data-id="${c.id}">
       ${selectMode ? `<span class="pick"><input type="checkbox" tabindex="-1" ${selected.has(c.id) ? 'checked' : ''}></span>` : ''}
@@ -424,6 +435,8 @@ function updateSelectUI() {
   $('#selectBar').hidden = !selectMode;
   $('#selCount').textContent = tt('Выбрано: {n}', { n: selected.size });
   $('#selStudy').disabled = !selected.size;
+  $('#selToDeck').disabled = !selected.size;
+  $('#selFromDeck').hidden = !isUDeck(listDeck); $('#selFromDeck').disabled = !selected.size;
 }
 $('#selectBtn').onclick = () => { selectMode = !selectMode; if (!selectMode) selected.clear(); renderList(); };
 $('#selAll').onclick = () => { visibleIds().forEach(id => selected.add(id)); renderList(); };   // все найденные поиском
@@ -467,7 +480,7 @@ $('#cardForm').onsubmit = e => {
 
 /* ---------- Экспорт / импорт ---------- */
 $('#exportBtn').onclick = () => {
-  const blob = new Blob([JSON.stringify({ version: 2, cards, stats, lessons: lessonProgress }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ version: 2, cards, stats, lessons: lessonProgress, userDecks }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `hanzi-cards-${dayKey()}.json`;
@@ -483,11 +496,20 @@ $('#importFile').onchange = async e => {
     const have = new Set(cards.map(c => c.hanzi + '|' + c.pinyin));
     let added = 0;
     for (const d of list) {
-      if (!d || !d.hanzi || !d.pinyin || (!d.ru && !d.tr) || have.has(d.hanzi + '|' + d.pinyin)) continue;
+      if (!d || !d.hanzi || !d.pinyin || (!d.ru && !d.tr)) continue;
+      if (have.has(d.hanzi + '|' + d.pinyin)) {          // карточка уже есть — только добавим её принадлежность к своим колодам
+        const ex = cards.find(c => c.hanzi === d.hanzi && c.pinyin === d.pinyin);
+        if (ex && Array.isArray(d.udecks)) ex.udecks = [...new Set([...(ex.udecks || []), ...d.udecks])];
+        continue;
+      }
       cards.push(norm({ ...d, id: undefined })); added++;
     }
     if (data.stats && data.stats.days && !Object.keys(stats.days).length) { stats = data.stats; write(KEYS.stats, stats); }
     if (data.lessons && !Object.keys(lessonProgress).length) { lessonProgress = data.lessons; saveLessons(); }
+    if (Array.isArray(data.userDecks)) {
+      data.userDecks.forEach(d => { if (d && d.id && d.name && !userDecks.some(x => x.id === d.id)) userDecks.push({ id: String(d.id), name: String(d.name), created: d.created || Date.now() }); });
+      saveUserDecks();
+    }
     saveCards(); renderList(); toast('Импортировано: {n}', { n: added });
   } catch { toast('Не удалось прочитать файл'); }
   e.target.value = '';
@@ -525,6 +547,7 @@ function renderStats() {
 
 /* ---------- Колоды ---------- */
 function renderDecks() {
+  renderMyDecks();
   if (!Array.isArray(window.DECKS)) {
     $('#decksBody').innerHTML = '<div class="empty"><strong>' + tt('Файл decks.js не загрузился') + '</strong>' + tt('Он должен лежать рядом с index.html. Загрузите его в репозиторий и обновите страницу.') + '</div>';
     return;
@@ -563,6 +586,100 @@ function removeDeck(id) {
   if (!confirm(tt('Удалить {n} карточек этой колоды вместе с их прогрессом? Ваши собственные карточки не тронутся.', { n }))) return;
   cards = cards.filter(c => c.deck !== id); saveCards(); updateCount(); renderDecks(); toast('Колода убрана');
 }
+
+/* ---------- Свои колоды: интерфейс ---------- */
+let listDeck = 'all';                                  // фильтр списка на вкладке «Карточки»
+function fillListDeck() {
+  const opts = [['all', tt('Все карточки')], ['own', tt('Мои карточки')],
+    ...DECKS.filter(d => cards.some(c => c.deck === d.id)).map(d => [d.id, L(d.title)]), ...userDecks.map(d => [d.id, d.name])];
+  if (!opts.some(o => o[0] === listDeck)) listDeck = 'all';
+  $('#listDeck').innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
+  $('#listDeck').value = listDeck;
+}
+$('#listDeck').onchange = e => { listDeck = e.target.value; renderList(); };
+
+function createDeck(name) {
+  name = String(name || '').trim().slice(0, 40);
+  if (!name) { toast('Введите название колоды'); return null; }
+  const d = { id: 'u_' + uid(), name, created: Date.now() };
+  userDecks.push(d); saveUserDecks();
+  return d;
+}
+function renderMyDecks() {
+  $('#myDecks').innerHTML = userDecks.length ? userDecks.map(d => {
+    const mine = cards.filter(c => (c.udecks || []).includes(d.id)), known = mine.filter(c => c.known).length;
+    return `<div class="form deck">
+      <div class="deck-top"><div class="deck-badge mine">★</div>
+        <div><h2>${esc(d.name)}</h2><p class="muted">${tt('Слов: {n} · выучено: {k}', { n: mine.length, k: known })}</p></div></div>
+      <div class="meter"><i style="width:${mine.length ? known / mine.length * 100 : 0}%"></i></div>
+      <div class="row">
+        <button class="btn primary" data-ud-study="${d.id}" ${mine.length ? '' : 'disabled'}>${tt('Учить')}</button>
+        <button class="btn small" data-ud-open="${d.id}">${tt('Открыть в карточках')}</button>
+        <button class="btn small" data-ud-rename="${d.id}">${tt('Переименовать')}</button>
+        <button class="btn small danger" data-ud-del="${d.id}">${tt('Удалить колоду')}</button>
+      </div></div>`;
+  }).join('') : `<p class="muted">${tt('У вас пока нет своих колод. Создайте первую и добавляйте в неё слова через «Выбрать» на вкладке «Карточки».')}</p>`;
+}
+$('#newDeckForm').onsubmit = e => {
+  e.preventDefault();
+  if (!createDeck($('#newDeckName').value)) return;
+  $('#newDeckName').value = ''; renderMyDecks(); toast('Колода создана');
+};
+$('#myDecks').onclick = e => {
+  const hit = k => e.target.closest(`[data-${k}]`);
+  let b;
+  if ((b = hit('ud-study'))) {                         // изучать только слова этой колоды
+    settings.deck = b.dataset.udStudy; saveSettings(); practiceLearned = false; practiceSel = null; showView('study');
+  } else if ((b = hit('ud-open'))) {
+    listDeck = b.dataset.udOpen; showView('list');
+  } else if ((b = hit('ud-rename'))) {
+    const d = userDecks.find(x => x.id === b.dataset.udRename);
+    const nn = prompt(tt('Новое название колоды'), d.name);
+    if (nn !== null && nn.trim()) { d.name = nn.trim().slice(0, 40); saveUserDecks(); renderMyDecks(); toast('Колода переименована'); }
+  } else if ((b = hit('ud-del'))) {
+    const id = b.dataset.udDel, d = userDecks.find(x => x.id === id);
+    if (!confirm(tt('Удалить колоду «{name}»? Сами карточки останутся.', { name: d.name }))) return;
+    userDecks = userDecks.filter(x => x.id !== id); saveUserDecks();
+    cards.forEach(c => { if (c.udecks) { c.udecks = c.udecks.filter(x => x !== id); if (!c.udecks.length) delete c.udecks; } });
+    saveCards();
+    if (settings.deck === id) { settings.deck = 'all'; saveSettings(); }
+    if (listDeck === id) listDeck = 'all';
+    renderMyDecks(); toast('Колода удалена');
+  }
+};
+
+// добавление выбранных на вкладке «Карточки» слов в свою колоду
+function openDeckPicker() {
+  if (!selected.size) return toast('Сначала выберите слова');
+  $('#deckPickInfo').textContent = tt('Выбрано слов: {n}', { n: selected.size });
+  $('#deckPickList').innerHTML = userDecks.length
+    ? userDecks.map(d => `<button class="btn wide" data-addto="${d.id}">${esc(d.name)} <span class="muted">(${cards.filter(c => (c.udecks || []).includes(d.id)).length})</span></button>`).join('')
+    : `<p class="muted">${tt('Колод пока нет — создайте первую ниже.')}</p>`;
+  $('#deckPickName').value = '';
+  $('#deckPickDlg').showModal();
+}
+function addSelectedToDeck(id) {
+  const name = udeckName(id); let n = 0;
+  selected.forEach(cid => {
+    const c = cards.find(x => x.id === cid);
+    if (c && !(c.udecks || []).includes(id)) { c.udecks = [...(c.udecks || []), id]; n++; }
+  });
+  saveCards(); selected.clear(); $('#deckPickDlg').close(); renderList();
+  toast('Добавлено в «{name}»: {n}', { name, n });
+}
+$('#selToDeck').onclick = openDeckPicker;
+$('#deckPickList').onclick = e => { const b = e.target.closest('[data-addto]'); if (b) addSelectedToDeck(b.dataset.addto); };
+$('#deckPickNew').onsubmit = e => { e.preventDefault(); const d = createDeck($('#deckPickName').value); if (d) addSelectedToDeck(d.id); };
+$('#deckPickClose').onclick = () => $('#deckPickDlg').close();
+$('#deckPickDlg').onclick = e => { if (e.target.id === 'deckPickDlg') e.target.close(); };
+$('#selFromDeck').onclick = () => {                    // убрать выбранные слова из открытой своей колоды
+  let n = 0;
+  selected.forEach(cid => {
+    const c = cards.find(x => x.id === cid);
+    if (c && (c.udecks || []).includes(listDeck)) { c.udecks = c.udecks.filter(x => x !== listDeck); if (!c.udecks.length) delete c.udecks; n++; }
+  });
+  saveCards(); selected.clear(); renderList(); toast('Убрано из колоды: {n}', { n });
+};
 
 /* ---------- Уроки и мини-игры ---------- */
 const LESSONS = window.LESSONS || [];
@@ -862,7 +979,7 @@ function applyStatic() {
   updateLangUI();
   $('#formTitle').textContent = tt(editingId ? 'Редактирование' : 'Новая карточка');
   $('#fSubmit').textContent = tt(editingId ? 'Сохранить' : 'Добавить');
-  fillDeckFilter();
+  fillDeckFilter(); fillListDeck();
 }
 function setLang(l) {
   if (!LANGS[l]) return;

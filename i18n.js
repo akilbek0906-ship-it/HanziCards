@@ -99,7 +99,18 @@ window.I18N = {
     'Точность': 'Précision', 'Время': 'Temps', 'Ошибок': 'Erreurs', 'Подсказок': 'Indices',
     'Результат по играм': 'Résultats par jeu', 'Слова с ошибками': 'Mots à revoir', 'Без ошибок — отлично!': 'Sans faute — excellent !',
     'Повторить ошибки': 'Revoir les erreurs', 'Следующий урок': 'Leçon suivante', 'Пройти ещё раз': 'Refaire la leçon', 'К урокам': 'Aux leçons',
-    'уроков пройдено': 'leçons terminées'
+    'уроков пройдено': 'leçons terminées',
+    'Мои колоды': 'Mes paquets', 'Готовые колоды': "Paquets prêts à l'emploi", 'Название новой колоды': 'Nom du nouveau paquet',
+    'Создать колоду': 'Créer un paquet', 'Колода создана': 'Paquet créé', 'Введите название колоды': 'Saisissez un nom de paquet',
+    'У вас пока нет своих колод. Создайте первую и добавляйте в неё слова через «Выбрать» на вкладке «Карточки».': 'Vous n’avez pas encore de paquet. Créez-en un, puis ajoutez-y des mots avec « Sélectionner » dans l’onglet « Cartes ».',
+    'Слов: {n} · выучено: {k}': 'Mots : {n} · appris : {k}', 'Открыть в карточках': 'Ouvrir dans les cartes',
+    'Переименовать': 'Renommer', 'Удалить колоду': 'Supprimer le paquet', 'Новое название колоды': 'Nouveau nom du paquet',
+    'Удалить колоду «{name}»? Сами карточки останутся.': 'Supprimer le paquet « {name} » ? Les cartes seront conservées.',
+    'Колода удалена': 'Paquet supprimé', 'Колода переименована': 'Paquet renommé',
+    'В колоду': 'Dans un paquet', 'Убрать из колоды': 'Retirer du paquet', 'Добавить в колоду': 'Ajouter à un paquet',
+    'Выбрано слов: {n}': 'Mots sélectionnés : {n}', 'Колод пока нет — создайте первую ниже.': "Aucun paquet pour l'instant — créez-en un ci-dessous.",
+    'Создать и добавить': 'Créer et ajouter', 'Добавлено в «{name}»: {n}': 'Ajouté à « {name} » : {n}',
+    'Убрано из колоды: {n}': 'Retirés du paquet : {n}'
   }
 };
 
@@ -201,5 +212,16 @@ window.I18N.en = {
   'Точность': 'Accuracy', 'Время': 'Time', 'Ошибок': 'Mistakes', 'Подсказок': 'Hints',
   'Результат по играм': 'Results by game', 'Слова с ошибками': 'Words to review', 'Без ошибок — отлично!': 'No mistakes — great job!',
   'Повторить ошибки': 'Review mistakes', 'Следующий урок': 'Next lesson', 'Пройти ещё раз': 'Retry lesson', 'К урокам': 'To lessons',
-  'уроков пройдено': 'lessons completed'
+  'уроков пройдено': 'lessons completed',
+  'Мои колоды': 'My decks', 'Готовые колоды': 'Ready-made decks', 'Название новой колоды': 'New deck name',
+  'Создать колоду': 'Create deck', 'Колода создана': 'Deck created', 'Введите название колоды': 'Enter a deck name',
+  'У вас пока нет своих колод. Создайте первую и добавляйте в неё слова через «Выбрать» на вкладке «Карточки».': 'You have no decks of your own yet. Create one, then add words to it with “Select” on the Cards tab.',
+  'Слов: {n} · выучено: {k}': 'Words: {n} · learned: {k}', 'Открыть в карточках': 'Open in cards',
+  'Переименовать': 'Rename', 'Удалить колоду': 'Delete deck', 'Новое название колоды': 'New deck name',
+  'Удалить колоду «{name}»? Сами карточки останутся.': 'Delete the deck “{name}”? The cards themselves will stay.',
+  'Колода удалена': 'Deck deleted', 'Колода переименована': 'Deck renamed',
+  'В колоду': 'To deck', 'Убрать из колоды': 'Remove from deck', 'Добавить в колоду': 'Add to deck',
+  'Выбрано слов: {n}': 'Selected words: {n}', 'Колод пока нет — создайте первую ниже.': 'No decks yet — create one below.',
+  'Создать и добавить': 'Create and add', 'Добавлено в «{name}»: {n}': 'Added to “{name}”: {n}',
+  'Убрано из колоды: {n}': 'Removed from deck: {n}'
 };

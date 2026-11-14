@@ -1,5 +1,5 @@
 :root{
-  --v:10; color-scheme:dark;
+  --v:11; color-scheme:dark;
   --bg:#12151c; --panel:#1a1e28; --panel2:#232836; --line:#2f3547;
   --text:#ece9e1; --muted:#9aa0b4;
   --jade:#86c5a8; --sky:#8fb4e0; --violet:#b3a1e6; --rose:#e58f9b; --amber:#e6c07b;
@@ -272,3 +272,19 @@ textarea{resize:vertical;line-height:1.4}
 
 @media (max-width:480px){.tab{padding:9px 6px;font-size:12.5px}.tab .badge{display:none}}
 @media (max-width:420px){.tabs{gap:0;padding:3px}.tab{padding:9px 5px;font-size:12px}}
+
+/* свои колоды */
+.chip.udeck{color:var(--violet);border-color:rgba(179,161,230,.5)}
+.deck-badge.mine{background:linear-gradient(135deg,var(--violet),var(--sky));box-shadow:0 8px 20px rgba(179,161,230,.25);font-size:26px}
+.newdeck{display:flex;gap:10px;margin:8px 0 14px}
+.newdeck input{flex:1;min-width:0}
+#myDecks .deck{margin-bottom:12px}
+#myDecks>p{margin:0 0 14px}
+.row.nowrap{flex-wrap:nowrap}
+.dlg-h{margin:0 0 6px;font-size:20px}
+.pick-list{display:grid;gap:8px;margin:12px 0}
+dialog .row.nowrap{margin-top:12px}
+dialog .row.nowrap input{flex:1;min-width:0}
+dialog .row.nowrap{flex-wrap:wrap}
+dialog .row.nowrap input{flex:1 1 100%}
+dialog .row.nowrap .btn{flex:1 1 100%}
