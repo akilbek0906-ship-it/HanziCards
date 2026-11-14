@@ -1,5 +1,5 @@
 'use strict';
-window.__app = 11;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
+window.__app = 12;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
 const KEYS = { cards: 'hanzi-cards-v1', stats: 'hanzi-stats-v1', set: 'hanzi-settings-v1', lessons: 'hanzi-lessons-v1', udecks: 'hanzi-userdecks-v1' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -28,16 +28,18 @@ const navLang = (navigator.language || '').slice(0, 2).toLowerCase();   // но�
 const I18N = window.I18N || {};
 const DECKS = window.DECKS || [];
 const deckIdx = new Map();                          // переводы слов колоды: «колода|иероглиф|пиньинь» → {ru, fr, ...}
-for (const d of DECKS) for (const [h, p, tr] of d.cards) deckIdx.set(`${d.id}|${h}|${p}`, tr);
+const wordIdx = new Map();                          // «иероглиф|пиньинь» → { id колоды, переводы } — чтобы найти слово, переехавшее в другую колоду
+for (const d of DECKS) for (const [h, p, tr] of d.cards) { deckIdx.set(`${d.id}|${h}|${p}`, tr); if (!wordIdx.has(`${h}|${p}`)) wordIdx.set(`${h}|${p}`, { id: d.id, tr }); }
 const deckTr = (id, h, p) => deckIdx.get(`${id}|${h}|${p}`) || null;
 
 /* ---------- Данные и миграция ---------- */
 // known — «узнаю» (иероглиф → смысл), knownRev — «вспоминаю» (пиньинь → иероглиф)
 function norm(c) {
-  const dt = c.deck ? deckTr(c.deck, c.hanzi, c.pinyin) : null;   // переводы колоды всегда берём из актуального decks.js
+  let deck = c.deck || '', dt = deck ? deckTr(deck, c.hanzi, c.pinyin) : null;   // переводы колоды всегда берём из актуального decks.js
+  if (deck && !dt) { const w = wordIdx.get(`${c.hanzi}|${c.pinyin}`); if (w) { deck = w.id; dt = w.tr; } }   // слово теперь в другой колоде (например, после обновления HSK 1)
   return { id: c.id || uid(), hanzi: String(c.hanzi), pinyin: String(c.pinyin), ru: String(c.ru ?? (dt && dt.ru) ?? ''),
     tr: dt || c.tr || undefined, trUser: c.trUser || undefined,
-    example: c.example ? String(c.example) : '', deck: c.deck || '', created: c.created || Date.now(),
+    example: c.example ? String(c.example) : '', deck, created: c.created || Date.now(),
     udecks: Array.isArray(c.udecks) && c.udecks.length ? c.udecks : undefined,   // принадлежность к своим колодам
     known: !!(c.known ?? c.reps > 0), knownRev: !!c.knownRev };
 }
