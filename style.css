@@ -1,5 +1,5 @@
 :root{
-  --v:12; color-scheme:dark;
+  --v:13; color-scheme:dark;
   --bg:#12151c; --panel:#1a1e28; --panel2:#232836; --line:#2f3547;
   --text:#ece9e1; --muted:#9aa0b4;
   --jade:#86c5a8; --sky:#8fb4e0; --violet:#b3a1e6; --rose:#e58f9b; --amber:#e6c07b;
@@ -288,3 +288,31 @@ dialog .row.nowrap input{flex:1;min-width:0}
 dialog .row.nowrap{flex-wrap:wrap}
 dialog .row.nowrap input{flex:1 1 100%}
 dialog .row.nowrap .btn{flex:1 1 100%}
+
+/* аккаунт */
+.top-right{display:flex;align-items:center;gap:8px}
+.acct-btn{position:relative;display:flex;align-items:center;gap:8px;max-width:180px;background:rgba(26,30,40,.8);border:1px solid var(--line);
+  color:var(--text);border-radius:999px;padding:8px 12px 8px 10px;cursor:pointer;font-size:14px;font-weight:600;transition:.2s}
+.acct-btn:hover{border-color:var(--jade);box-shadow:0 0 0 3px rgba(134,197,168,.18)}
+.acct-btn svg{flex:none;width:18px;height:18px;color:var(--jade)}
+.acct-btn #acctName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-dot{display:none;position:absolute;top:3px;right:3px;width:9px;height:9px;border-radius:50%;border:2px solid var(--bg)}
+.acct-btn[data-state=ok] .acct-dot{display:block;background:var(--jade)}
+.acct-btn[data-state=sync] .acct-dot,.acct-btn[data-state=dirty] .acct-dot{display:block;background:var(--amber)}
+.acct-btn[data-state=offline] .acct-dot,.acct-btn[data-state=error] .acct-dot{display:block;background:var(--rose)}
+.auth-seg{margin:0 0 12px}
+.auth-intro{font-size:14px;margin:0 0 14px}
+.auth-form{display:grid;gap:12px}
+.auth-msg{margin:0;padding:10px 12px;border-radius:12px;font-size:14px;background:rgba(134,197,168,.12);border:1px solid rgba(134,197,168,.4);color:var(--jade)}
+.auth-msg.bad{background:rgba(229,143,155,.12);border-color:rgba(229,143,155,.45);color:var(--rose)}
+.auth-links{text-align:center;margin:12px 0 0}
+.linkbtn{background:none;border:0;color:var(--sky);cursor:pointer;padding:4px;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.auth-or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;margin:14px 0}
+.auth-or::before,.auth-or::after{content:"";flex:1;height:1px;background:var(--line)}
+.auth-email{font-size:18px;font-weight:700;margin:4px 0;word-break:break-all}
+.auth-danger{margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}
+@media (max-width:520px){
+  .acct-btn #acctName{display:none}
+  .acct-btn{padding:8px 10px}
+  .lang-btn #langCur{display:none}
+}

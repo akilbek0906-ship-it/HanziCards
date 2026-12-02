@@ -1,11 +1,12 @@
 'use strict';
-window.__app = 12;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
+window.__app = 13;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
 const KEYS = { cards: 'hanzi-cards-v1', stats: 'hanzi-stats-v1', set: 'hanzi-settings-v1', lessons: 'hanzi-lessons-v1', udecks: 'hanzi-userdecks-v1' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const writeHooks = [];                              // auth.js подписывается, чтобы отправлять изменения в аккаунт
+const write = (k, v) => { localStorage.setItem(k, JSON.stringify(v)); writeHooks.forEach(f => { try { f(k); } catch {} }); };
 const dayKey = (off = 0) => { const d = new Date(); d.setDate(d.getDate() - off); return d.toLocaleDateString('sv-SE'); };
 
 /* ---------- Пиньинь по тонам (цвет) ---------- */
@@ -37,7 +38,12 @@ const deckTr = (id, h, p) => deckIdx.get(`${id}|${h}|${p}`) || null;
 function norm(c) {
   let deck = c.deck || '', dt = deck ? deckTr(deck, c.hanzi, c.pinyin) : null;   // переводы колоды всегда берём из актуального decks.js
   if (deck && !dt) { const w = wordIdx.get(`${c.hanzi}|${c.pinyin}`); if (w) { deck = w.id; dt = w.tr; } }   // слово теперь в другой колоде (например, после обновления HSK 1)
-  return { id: c.id || uid(), hanzi: String(c.hanzi), pinyin: String(c.pinyin), ru: String(c.ru ?? (dt && dt.ru) ?? ''),
+  let pinyin = String(c.pinyin);
+  if (deck && !dt) {                                  // в колоде исправили пиньинь (например, zhōngguó → Zhōngguó) — подтянем исправление
+    const d = DECKS.find(x => x.id === deck), same = d ? d.cards.filter(x => x[0] === c.hanzi) : [];
+    if (same.length === 1) { pinyin = same[0][1]; dt = same[0][2]; }
+  }
+  return { id: c.id || uid(), hanzi: String(c.hanzi), pinyin, ru: String(c.ru ?? (dt && dt.ru) ?? ''),
     tr: dt || c.tr || undefined, trUser: c.trUser || undefined,
     example: c.example ? String(c.example) : '', deck, created: c.created || Date.now(),
     udecks: Array.isArray(c.udecks) && c.udecks.length ? c.udecks : undefined,   // принадлежность к своим колодам
@@ -69,6 +75,7 @@ let userDecks = read(KEYS.udecks, []);              // [{ id: 'u_…', name, cre
 if (!Array.isArray(userDecks)) userDecks = [];
 const saveUserDecks = () => write(KEYS.udecks, userDecks);
 const udeckName = id => (userDecks.find(d => d.id === id) || {}).name || '';
+const UDECK_ID = /^u_[a-z0-9]{4,24}$/;             // id своей колоды; всё остальное при импорте и синхронизации отбрасываем
 const isUDeck = k => typeof k === 'string' && k.startsWith('u_');
 const deckMatch = (c, key) => key === 'all' || (key === 'own' ? !c.deck : isUDeck(key) ? (c.udecks || []).includes(key) : c.deck === key);
 
@@ -134,7 +141,7 @@ function fillDeckFilter() {
   const opts = [['all', tt('Все карточки')], ['own', tt('Мои карточки')],
     ...DECKS.filter(d => cards.some(c => c.deck === d.id)).map(d => [d.id, L(d.title)]), ...userDecks.map(d => [d.id, d.name])];
   if (!opts.some(o => o[0] === settings.deck)) settings.deck = 'all';
-  $('#deckFilter').innerHTML = opts.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('');
+  $('#deckFilter').innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
   $('#deckFilter').value = settings.deck;
   $('#batchSel').value = String(settings.batch);
 }
@@ -257,7 +264,7 @@ $('#modeSeg').onclick = e => {
   settings.mode = b.dataset.mode; saveSettings(); buildQueue();
 };
 document.addEventListener('keydown', e => {
-  if ($('#view-study').hidden || !queue.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.closest('#langSw') || $('#strokeDlg').open) return;
+  if ($('#view-study').hidden || !queue.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.closest('#langSw') || document.querySelector('dialog[open]')) return;
   if (e.code === 'Space') { e.preventDefault(); flip(); }
   else if (revealed && (e.key === 'ArrowRight' || e.key === '2')) answer(true);
   else if (revealed && (e.key === 'ArrowLeft' || e.key === '1')) answer(false);
@@ -499,17 +506,18 @@ $('#importFile').onchange = async e => {
     let added = 0;
     for (const d of list) {
       if (!d || !d.hanzi || !d.pinyin || (!d.ru && !d.tr)) continue;
-      if (have.has(d.hanzi + '|' + d.pinyin)) {          // карточка уже есть — только добавим её принадлежность к своим колодам
-        const ex = cards.find(c => c.hanzi === d.hanzi && c.pinyin === d.pinyin);
-        if (ex && Array.isArray(d.udecks)) ex.udecks = [...new Set([...(ex.udecks || []), ...d.udecks])];
+      const n = norm({ ...d, id: undefined, udecks: Array.isArray(d.udecks) ? d.udecks.filter(x => UDECK_ID.test(x)) : undefined });
+      if (have.has(n.hanzi + '|' + n.pinyin)) {          // карточка уже есть — только добавим её принадлежность к своим колодам
+        const ex = cards.find(c => c.hanzi === n.hanzi && c.pinyin === n.pinyin);
+        if (ex && n.udecks) ex.udecks = [...new Set([...(ex.udecks || []), ...n.udecks])];
         continue;
       }
-      cards.push(norm({ ...d, id: undefined })); added++;
+      cards.push(n); have.add(n.hanzi + '|' + n.pinyin); added++;
     }
     if (data.stats && data.stats.days && !Object.keys(stats.days).length) { stats = data.stats; write(KEYS.stats, stats); }
     if (data.lessons && !Object.keys(lessonProgress).length) { lessonProgress = data.lessons; saveLessons(); }
     if (Array.isArray(data.userDecks)) {
-      data.userDecks.forEach(d => { if (d && d.id && d.name && !userDecks.some(x => x.id === d.id)) userDecks.push({ id: String(d.id), name: String(d.name), created: d.created || Date.now() }); });
+      data.userDecks.forEach(d => { if (d && UDECK_ID.test(d.id) && d.name && !userDecks.some(x => x.id === d.id)) userDecks.push({ id: d.id, name: String(d.name).slice(0, 40), created: d.created || Date.now() }); });
       saveUserDecks();
     }
     saveCards(); renderList(); toast('Импортировано: {n}', { n: added });
@@ -615,10 +623,10 @@ function renderMyDecks() {
         <div><h2>${esc(d.name)}</h2><p class="muted">${tt('Слов: {n} · выучено: {k}', { n: mine.length, k: known })}</p></div></div>
       <div class="meter"><i style="width:${mine.length ? known / mine.length * 100 : 0}%"></i></div>
       <div class="row">
-        <button class="btn primary" data-ud-study="${d.id}" ${mine.length ? '' : 'disabled'}>${tt('Учить')}</button>
-        <button class="btn small" data-ud-open="${d.id}">${tt('Открыть в карточках')}</button>
-        <button class="btn small" data-ud-rename="${d.id}">${tt('Переименовать')}</button>
-        <button class="btn small danger" data-ud-del="${d.id}">${tt('Удалить колоду')}</button>
+        <button class="btn primary" data-ud-study="${esc(d.id)}" ${mine.length ? '' : 'disabled'}>${tt('Учить')}</button>
+        <button class="btn small" data-ud-open="${esc(d.id)}">${tt('Открыть в карточках')}</button>
+        <button class="btn small" data-ud-rename="${esc(d.id)}">${tt('Переименовать')}</button>
+        <button class="btn small danger" data-ud-del="${esc(d.id)}">${tt('Удалить колоду')}</button>
       </div></div>`;
   }).join('') : `<p class="muted">${tt('У вас пока нет своих колод. Создайте первую и добавляйте в неё слова через «Выбрать» на вкладке «Карточки».')}</p>`;
 }
@@ -655,7 +663,7 @@ function openDeckPicker() {
   if (!selected.size) return toast('Сначала выберите слова');
   $('#deckPickInfo').textContent = tt('Выбрано слов: {n}', { n: selected.size });
   $('#deckPickList').innerHTML = userDecks.length
-    ? userDecks.map(d => `<button class="btn wide" data-addto="${d.id}">${esc(d.name)} <span class="muted">(${cards.filter(c => (c.udecks || []).includes(d.id)).length})</span></button>`).join('')
+    ? userDecks.map(d => `<button class="btn wide" data-addto="${esc(d.id)}">${esc(d.name)} <span class="muted">(${cards.filter(c => (c.udecks || []).includes(d.id)).length})</span></button>`).join('')
     : `<p class="muted">${tt('Колод пока нет — создайте первую ниже.')}</p>`;
   $('#deckPickName').value = '';
   $('#deckPickDlg').showModal();
@@ -1022,6 +1030,31 @@ document.addEventListener('click', e => { if (!e.target.closest('#langSw')) togg
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#langMenu').hidden) { toggleLangMenu(false); $('#langBtn').focus(); }
 });
+
+/* ---------- Связь с auth.js: снимок данных и применение данных из аккаунта ---------- */
+function snapshot() {
+  return {
+    v: 1,
+    cards: cards.map(c => { const o = { ...c }; if (o.deck) delete o.tr; return o; }),   // переводы слов колоды восстановятся из decks.js
+    stats, lessons: lessonProgress, userDecks,
+    settings: { autoSpeak: settings.autoSpeak, mode: settings.mode, deck: settings.deck, batch: settings.batch, lang: settings.lang }
+  };
+}
+function applyData(d) {
+  d = d || {};
+  userDecks = Array.isArray(d.userDecks) ? d.userDecks.filter(x => x && UDECK_ID.test(x.id) && x.name).map(x => ({ id: x.id, name: String(x.name).slice(0, 40), created: x.created || Date.now() })) : [];
+  cards = (Array.isArray(d.cards) ? d.cards : []).filter(c => c && c.hanzi && c.pinyin)
+    .map(c => norm({ ...c, udecks: Array.isArray(c.udecks) ? c.udecks.filter(x => UDECK_ID.test(x)) : undefined }));
+  stats = d.stats && d.stats.days ? d.stats : { days: {} };
+  lessonProgress = d.lessons && typeof d.lessons === 'object' ? d.lessons : {};
+  if (d.settings) { Object.assign(settings, d.settings); if (!LANGS[settings.lang]) settings.lang = 'ru'; }
+  write(KEYS.cards, cards); write(KEYS.stats, stats); write(KEYS.lessons, lessonProgress); write(KEYS.udecks, userDecks); write(KEYS.set, settings);
+  selected.clear(); practiceSel = null; practiceLearned = false;
+  $('#autoSpeak').checked = settings.autoSpeak;
+  applyStatic(); updateCount();
+  if (currentView !== 'lesson') showView(currentView);
+}
+window.App = { snapshot, applyData, onWrite: f => writeHooks.push(f), tt, toast, esc, KEYS, rerender: applyStatic };
 
 /* ---------- Старт ---------- */
 buildLangMenu();
