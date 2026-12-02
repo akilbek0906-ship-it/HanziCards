@@ -1,5 +1,5 @@
 'use strict';
-window.__app = 13;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
+window.__app = 14;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
 const KEYS = { cards: 'hanzi-cards-v1', stats: 'hanzi-stats-v1', set: 'hanzi-settings-v1', lessons: 'hanzi-lessons-v1', udecks: 'hanzi-userdecks-v1' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -21,6 +21,14 @@ function py(p) {
     out.push(m.map(x => `<span class="t${toneOf(x)}">${esc(x)}</span>`).join(''));
   }
   return out.join("'");
+}
+
+/* ---------- Иероглифы в клетках 田字格 (как в прописях) ---------- */
+const isHan = ch => /\p{Script=Han}/u.test(ch);
+function grid(text, cls = '') {
+  const cs = [...String(text)], n = cs.filter(isHan).length;
+  if (!n) return `<span class="hz-plain ${cls}">${esc(text)}</span>`;
+  return `<span class="tzg-row ${cls}" style="--n:${Math.min(n, 5)}">${cs.map(ch => isHan(ch) ? `<span class="tzg">${esc(ch)}</span>` : `<span class="tzg-x">${esc(ch)}</span>`).join('')}</span>`;
 }
 
 /* ---------- Языки ---------- */
@@ -51,7 +59,7 @@ function norm(c) {
 }
 let cards = read(KEYS.cards, []).map(norm);
 let stats = read(KEYS.stats, { days: {} }); if (!stats.days) stats.days = {};
-const settings = Object.assign({ autoSpeak: true, mode: 'fwd', deck: 'all', batch: 20,
+const settings = Object.assign({ autoSpeak: true, mode: 'fwd', deck: 'all', batch: 20, theme: 'auto',
   lang: LANGS[navLang] ? navLang : 'ru' }, read(KEYS.set, {}));
 if (!LANGS[settings.lang]) settings.lang = 'ru';
 const saveCards = () => write(KEYS.cards, cards);
@@ -115,7 +123,6 @@ function showView(name) {
   currentView = name;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.view === (name === 'learned' ? 'study' : name === 'lesson' ? 'lessons' : name)));
   VIEWS.forEach(v => $('#view-' + v).hidden = v !== name);
-  const at = document.querySelector('.tab.active'); if (at && at.scrollIntoView) at.scrollIntoView({ block: 'nearest', inline: 'center' });
   if (name === 'study') buildQueue();
   if (name === 'write') nextWrite();
   if (name === 'list') renderList();
@@ -144,6 +151,8 @@ function fillDeckFilter() {
   $('#deckFilter').innerHTML = opts.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join('');
   $('#deckFilter').value = settings.deck;
   $('#batchSel').value = String(settings.batch);
+  const dn = (opts.find(o => o[0] === settings.deck) || [, ''])[1];
+  $('#studySum').textContent = `${dn}, ${tt('Порция').toLowerCase()}: ${settings.batch || tt('все')}`;
 }
 function buildQueue() {
   fillDeckFilter();
@@ -203,8 +212,8 @@ function renderStudy() {
   const c = cur();
   const front = rev()
     ? `<div class="pinyin big-pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div><span class="hint">${tt('Вспомните иероглиф, затем переверните')}</span>`
-    : `<div class="big-hanzi">${esc(c.hanzi)}</div><span class="hint">${tt('Нажмите, чтобы перевернуть')}</span>`;
-  const back = `<div class="big-hanzi">${esc(c.hanzi)}</div><div class="pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div>`
+    : `${grid(c.hanzi, 'big')}<span class="hint">${tt('Нажмите, чтобы перевернуть')}</span>`;
+  const back = `${grid(c.hanzi, 'small')}<div class="pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div>`
     + (c.example ? `<div class="ex">${esc(c.example)}</div>` : '');
   area.innerHTML = `
     <div class="scene">
@@ -219,10 +228,10 @@ function renderStudy() {
     </div>
     <div id="showRow"><button class="btn primary wide" id="show">${tt('Показать ответ')}</button></div>
     <div class="grades two" id="gradeRow" hidden>
-      <button class="btn g0" data-k="0"><b>${tt('Не знаю')}</b></button>
-      <button class="btn g2" data-k="1"><b>${tt('Знаю')}</b></button>
+      <button class="btn g0" data-k="0"><span>${tt('Не знаю')}</span><kbd>←</kbd></button>
+      <button class="btn g2" data-k="1"><span>${tt('Знаю')}</span><kbd>→</kbd></button>
     </div>
-    <p class="muted" style="text-align:center;font-size:13px;margin-bottom:4px">${tt('Пробел — перевернуть · ← не знаю · → знаю')}</p>
+    <p class="kbd-hint">${tt('Пробел — перевернуть · ← не знаю · → знаю')}</p>
     <p class="legend-tones">${tt('Тоны:')} <b class="t1">1</b><b class="t2">2</b><b class="t3">3</b><b class="t4">4</b><b class="t5">${tt('лёгкий')}</b></p>`;
   $('#card').onclick = flip;
   $('#show').onclick = flip;
@@ -313,14 +322,15 @@ function hwReady() {
   if (typeof HanziWriter !== 'undefined') return true;
   toast('Библиотека черт не загрузилась — нужен интернет'); return false;
 }
+const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 function mount(el, text) {
   el.innerHTML = '';
-  const cs = chars(text), size = cs.length > 1 ? 150 : 220;
+  const cs = chars(text), size = Math.min(cs.length > 1 ? 150 : 240, Math.floor((Math.min(innerWidth, 760) - 48) / Math.min(cs.length, 2)) - 12);
   return cs.map(ch => {
     const d = document.createElement('div'); d.className = 'hw'; el.appendChild(d);
     return HanziWriter.create(d, ch, { width: size, height: size, padding: 8,
-      strokeColor: '#ece9e1', outlineColor: '#3a4156', radicalColor: '#e6c07b',
-      highlightColor: '#86c5a8', drawingColor: '#8fb4e0', strokeAnimationSpeed: 1.2, delayBetweenStrokes: 250,
+      strokeColor: cssv('--ink'), outlineColor: cssv('--outline'), radicalColor: cssv('--seal'),
+      highlightColor: cssv('--accent'), drawingColor: cssv('--draw'), strokeAnimationSpeed: 1.2, delayBetweenStrokes: 250,
       onLoadCharDataError: () => toast('Нет данных черт для «{ch}»', { ch }) });
   });
 }
@@ -399,6 +409,7 @@ const statusOf = c => `<span class="chip${c.known ? ' on' : ''}">${tt('Узна�
 function renderList() {
   updateCount();
   const q = $('#search').value.trim().toLowerCase();
+  if (!cards.length) $('#addBox').open = true;
   fillListDeck();
   const items = cards.filter(c => deckMatch(c, listDeck) && (!q || [c.hanzi, c.pinyin, tx(c), c.ru, c.example].some(v => (v || '').toLowerCase().includes(q))));
   $('#list').innerHTML = items.length ? items.map(c => `
@@ -458,12 +469,12 @@ $('#selStudy').onclick = () => {
 
 function startEdit(id) {
   const c = cards.find(x => x.id === id); if (!c) return;
-  editingId = id;
+  editingId = id; $('#addBox').open = true;
   $('#fHanzi').value = c.hanzi; $('#fPinyin').value = c.pinyin; $('#fRu').value = tx(c); $('#fExample').value = c.example || '';
   $('#formTitle').textContent = tt('Редактирование');
   $('#fSubmit').textContent = tt('Сохранить');
   $('#fCancel').hidden = false;
-  $('#cardForm').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('#addBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('#fHanzi').focus();
 }
 function resetForm() {
@@ -980,13 +991,26 @@ function stageResult() {
   };
 }
 
+/* ---------- Тема: авто / светлая / тёмная ---------- */
+const THEMES = ['auto', 'light', 'dark'];
+const THEME_NAMES = { auto: 'Тема: как в системе', light: 'Тема: светлая', dark: 'Тема: тёмная' };
+function applyTheme() {
+  if (!THEMES.includes(settings.theme)) settings.theme = 'auto';
+  if (settings.theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = settings.theme;
+  const b = $('#themeBtn'); b.dataset.t = settings.theme; b.title = tt(THEME_NAMES[settings.theme]); b.setAttribute('aria-label', b.title);
+}
+$('#themeBtn').onclick = () => {
+  settings.theme = THEMES[(THEMES.indexOf(settings.theme) + 1) % 3]; saveSettings(); applyTheme();
+  if (currentView === 'write') nextWrite();                    // перекрасить прописи под новую тему
+};
+
 /* ---------- Переключатель языка ---------- */
 function applyStatic() {
   document.documentElement.lang = settings.lang;
   document.title = tt('Иероглифы — карточки');
   document.querySelectorAll('[data-i18n]').forEach(el => { el.dataset.src ??= el.textContent.trim(); el.textContent = tt(el.dataset.src); });
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.dataset.srcph ??= el.getAttribute('placeholder'); el.setAttribute('placeholder', tt(el.dataset.srcph)); });
-  updateLangUI();
+  updateLangUI(); applyTheme();
   $('#formTitle').textContent = tt(editingId ? 'Редактирование' : 'Новая карточка');
   $('#fSubmit').textContent = tt(editingId ? 'Сохранить' : 'Добавить');
   fillDeckFilter(); fillListDeck();
@@ -1006,7 +1030,7 @@ function setLang(l) {
 // выпадающий список языков
 function buildLangMenu() {
   $('#langMenu').innerHTML = Object.entries(LANGS).map(([k, n]) =>
-    `<button class="lang-opt" role="option" data-lang="${k}"><span>${esc(n)}</span><span class="chk">✓</span></button>`).join('');
+    `<button class="lang-opt" role="option" data-lang="${k}"><span>${esc(n)}</span><span class="chk" aria-hidden="true"></span></button>`).join('');
 }
 function updateLangUI() {
   $('#langCur').textContent = LANGS[settings.lang];
@@ -1037,7 +1061,7 @@ function snapshot() {
     v: 1,
     cards: cards.map(c => { const o = { ...c }; if (o.deck) delete o.tr; return o; }),   // переводы слов колоды восстановятся из decks.js
     stats, lessons: lessonProgress, userDecks,
-    settings: { autoSpeak: settings.autoSpeak, mode: settings.mode, deck: settings.deck, batch: settings.batch, lang: settings.lang }
+    settings: { autoSpeak: settings.autoSpeak, mode: settings.mode, deck: settings.deck, batch: settings.batch, lang: settings.lang, theme: settings.theme }
   };
 }
 function applyData(d) {

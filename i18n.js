@@ -154,7 +154,11 @@ window.I18N = {
     "Нет связи с сервером": "Pas de connexion au serveur",
     "Ссылка устарела — запросите новую": "Lien expiré — demandez-en un nouveau",
     "Не получилось: {msg}": "Échec : {msg}",
-    "Прогресс с этого устройства объединён с аккаунтом": "La progression de cet appareil a été fusionnée avec votre compte"
+    "Прогресс с этого устройства объединён с аккаунтом": "La progression de cet appareil a été fusionnée avec votre compte",
+    "Тема: как в системе": "Thème : comme le système",
+    "Тема: светлая": "Thème : clair",
+    "Тема: тёмная": "Thème : sombre",
+    "Политика конфиденциальности": "Politique de confidentialité"
   }
 };
 
@@ -311,5 +315,9 @@ window.I18N.en = {
   "Нет связи с сервером": "Cannot reach the server",
   "Ссылка устарела — запросите новую": "Link expired — request a new one",
   "Не получилось: {msg}": "Failed: {msg}",
-  "Прогресс с этого устройства объединён с аккаунтом": "Progress from this device was merged into your account"
+  "Прогресс с этого устройства объединён с аккаунтом": "Progress from this device was merged into your account",
+  "Тема: как в системе": "Theme: match system",
+  "Тема: светлая": "Theme: light",
+  "Тема: тёмная": "Theme: dark",
+  "Политика конфиденциальности": "Privacy policy"
 };
