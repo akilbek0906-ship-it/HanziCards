@@ -56,10 +56,16 @@
     return { v: 1, cards: [...cards.values()], stats: { days }, lessons, userDecks: decks, settings: a.settings || b.settings };
   }
 
+  // Сначала спрашиваем только время последнего изменения (несколько байт) и скачиваем весь прогресс,
+  // лишь если он правда изменился на другом устройстве — так трафик Supabase почти не расходуется
   async function fetchRemote() {
-    const { data, error } = await sb.from('user_data').select('data, updated_at').eq('user_id', user.id).maybeSingle();
+    const { data, error } = await sb.from('user_data').select('updated_at').eq('user_id', user.id).maybeSingle();
     if (error) throw error;
-    return data;                                                          // null — в аккаунте ещё ничего нет
+    if (!data) return null;                                               // в аккаунте ещё ничего нет
+    if (sync.uid === user.id && data.updated_at === sync.rev) return data; // ничего нового — данные не нужны
+    const full = await sb.from('user_data').select('data, updated_at').eq('user_id', user.id).maybeSingle();
+    if (full.error) throw full.error;
+    return full.data;
   }
   async function push() {
     const n = changes;
@@ -99,7 +105,7 @@
       if (again || (sync.dirty && status !== 'offline' && status !== 'error')) { again = false; schedule(); }
     }
   }
-  function schedule(ms = 1500) { clearTimeout(timer); timer = setTimeout(reconcile, ms); }
+  function schedule(ms = 4000) { clearTimeout(timer); timer = setTimeout(reconcile, ms); }
 
   A.onWrite(k => {
     if (k === A.KEYS.set) renderBtn();                                    // мог смениться язык
