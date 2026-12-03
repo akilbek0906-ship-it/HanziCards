@@ -557,3 +557,17 @@ window.DECKS = [
     ]
   }
 ];
+
+// Платные колоды: здесь только описание, сами слова лежат в Supabase (таблица premium_decks) и доступны с премиумом.
+window.DECKS_PREMIUM = [
+  {
+    id: "hsk3-2", short: "HSK 2", count: 200,
+    title: {ru: "HSK 3.0 — уровень 2 (200 новых слов)", fr: "HSK 3.0 — niveau 2 (200 nouveaux mots)", en: "HSK 3.0 — Level 2 (200 new words)"},
+    desc: {ru: "Слова второго уровня по силлабусу 2025 года: цвета, погода, город, учёба, спорт.", fr: "Mots du niveau 2 du programme 2025 : couleurs, météo, ville, études, sport.", en: "Level 2 words from the 2025 syllabus: colors, weather, city, school, sports."}
+  },
+  {
+    id: "hsk3-3", short: "HSK 3", count: 498,
+    title: {ru: "HSK 3.0 — уровень 3 (500 новых слов)", fr: "HSK 3.0 — niveau 3 (500 nouveaux mots)", en: "HSK 3.0 — Level 3 (500 new words)"},
+    desc: {ru: "Слова третьего уровня: путешествия, работа, здоровье, чувства, связки для длинных фраз.", fr: "Mots du niveau 3 : voyages, travail, santé, émotions, connecteurs pour les phrases longues.", en: "Level 3 words: travel, work, health, feelings, connectors for longer sentences."}
+  }
+];

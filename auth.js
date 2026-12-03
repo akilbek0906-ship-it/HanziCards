@@ -22,6 +22,13 @@
   let view = 'login', msg = null, recovery = false;
 
   btn.hidden = false;
+  // для остальных частей сайта (платные колоды, общие колоды)
+  const AuthApi = window.Auth = { sb, user: null, premium: false };
+  async function checkPremium() {
+    if (!user) { AuthApi.premium = false; return A.refreshDecks(); }
+    const { data, error } = await sb.rpc('is_premium');
+    AuthApi.premium = !error && data === true; A.refreshDecks();
+  }
 
   /* ---------- синхронизация ---------- */
   const EMPTY = { cards: [], stats: { days: {} }, lessons: {}, userDecks: [] };
@@ -36,7 +43,9 @@
     for (const c of [...(b.cards || []), ...(a.cards || [])]) {          // a (это устройство) идёт вторым и имеет приоритет в правках
       const k = c.hanzi + '|' + c.pinyin, o = cards.get(k);
       if (!o) { cards.set(k, { ...c }); continue; }
-      cards.set(k, { ...o, ...c, id: o.id, known: !!(o.known || c.known), knownRev: !!(o.knownRev || c.knownRev),
+      const srs = {};
+      for (const d of ['f', 'r']) { const x = (o.srs || {})[d], y = (c.srs || {})[d]; const z = !x ? y : !y ? x : (y.l > x.l || (y.l === x.l && y.d > x.d) ? y : x); if (z) srs[d] = z; }
+      cards.set(k, { ...o, ...c, id: o.id, known: !!(o.known || c.known), knownRev: !!(o.knownRev || c.knownRev), srs: Object.keys(srs).length ? srs : undefined,
         udecks: [...new Set([...(o.udecks || []), ...(c.udecks || [])])], trUser: { ...(o.trUser || {}), ...(c.trUser || {}) } });
     }
     const days = { ...((b.stats && b.stats.days) || {}) };
@@ -48,6 +57,7 @@
     const lessons = { ...(b.lessons || {}) };
     for (const [k, p] of Object.entries(a.lessons || {})) {
       const o = lessons[k];
+      if (o && k.startsWith('__')) { const r = { ...o }; for (const f in p) r[f] = Math.max(+o[f] || 0, +p[f] || 0); lessons[k] = r; continue; }
       lessons[k] = !o ? p : { stars: Math.max(o.stars || 0, p.stars || 0), acc: Math.max(o.acc || 0, p.acc || 0),
         runs: Math.max(o.runs || 0, p.runs || 0), last: ((o.last || {}).at || 0) > ((p.last || {}).at || 0) ? o.last : p.last };
     }
@@ -123,9 +133,10 @@
 
   /* ---------- вход и выход ---------- */
   sb.auth.onAuthStateChange((event, session) => {
-    const prev = user; user = session ? session.user : null;
+    const prev = user; user = session ? session.user : null; AuthApi.user = user;
     setTimeout(() => {                                                    // вызовы Supabase нельзя делать прямо внутри этого обработчика
       if (event === 'PASSWORD_RECOVERY') { recovery = true; view = 'newpass'; msg = null; openDlg(); }
+      if (!user || !prev || prev.id !== user.id) checkPremium();
       if (user && (!prev || prev.id !== user.id)) {
         if (event === 'SIGNED_IN' && !prev && !recovery) { A.toast('Вы вошли'); if ($('#authDlg').open && view !== 'newpass') $('#authDlg').close(); }
         reconcile();
@@ -141,7 +152,7 @@
     const code = p.get('error_code') || p.get('error');
     if (!code) return;
     A.toast(/expired/.test(code) ? 'Ссылка устарела — запросите новую' : 'Не получилось: {msg}', { msg: p.get('error_description') || code });
-    history.replaceState(null, '', here());
+    window.history.replaceState(null, '', here());
   })();
 
   function errText(e) {
@@ -161,7 +172,7 @@
       : 'Выйти? Данные на этом устройстве будут очищены, в аккаунте они сохранятся.';
     if (!confirm(t(warn))) return;
     await sb.auth.signOut({ scope: 'local' });
-    user = null; apply({ ...EMPTY }); sync = {}; saveSync(); setStatus('idle');
+    user = null; AuthApi.user = null; AuthApi.premium = false; apply({ ...EMPTY }); sync = {}; saveSync(); setStatus('idle');
     $('#authDlg').close(); renderBtn(); A.toast('Вы вышли из аккаунта');
   }
 
@@ -170,7 +181,7 @@
     const { error } = await sb.rpc('delete_user');
     if (error) { console.warn(error); msg = { bad: true, text: t('Не удалось удалить аккаунт') }; return renderDlg(); }
     await sb.auth.signOut({ scope: 'local' });
-    user = null; apply({ ...EMPTY }); sync = {}; saveSync(); setStatus('idle');
+    user = null; AuthApi.user = null; AuthApi.premium = false; apply({ ...EMPTY }); sync = {}; saveSync(); setStatus('idle');
     $('#authDlg').close(); renderBtn(); A.toast('Аккаунт удалён');
   }
 
@@ -201,7 +212,7 @@
           ${note}<button class="btn primary wide" type="submit">${t('Сохранить пароль')}</button></form>`;
     } else if (user) {
       box.innerHTML = `<h2 class="dlg-h">${t('Аккаунт')}</h2>
-        <p class="auth-email">${esc(user.email || '')}</p>
+        <p class="auth-email">${esc(user.email || '')}</p>${AuthApi.premium ? `<p class="prem-tag">★ ${t('Премиум')}</p>` : ''}
         <p class="muted" id="authStatus">${statusText()}</p>${note}
         <div class="row"><button class="btn" id="aSync">${t('Синхронизировать')}</button>
           <button class="btn" id="aOut">${t('Выйти из аккаунта')}</button></div>
