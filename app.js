@@ -1,5 +1,5 @@
 'use strict';
-window.__app = 15;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
+window.__app = 17;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
 const KEYS = { cards: 'hanzi-cards-v1', stats: 'hanzi-stats-v1', set: 'hanzi-settings-v1', lessons: 'hanzi-lessons-v1', udecks: 'hanzi-userdecks-v1' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -33,7 +33,7 @@ function grid(text, cls = '') {
 }
 
 /* ---------- Языки ---------- */
-const LANGS = { ru: 'Русский', fr: 'Français', en: 'English' };
+const LANGS = { ru: 'Русский', kk: 'Қазақша', fr: 'Français', en: 'English' };
 const navLang = (navigator.language || '').slice(0, 2).toLowerCase();   // новый язык: словарь в i18n.js + переводы в decks.js
 const I18N = window.I18N || {};
 const DECKS = window.DECKS || [];
@@ -59,7 +59,8 @@ function norm(c) {
     tr: dt || c.tr || undefined, trUser: c.trUser || undefined,
     example: c.example ? String(c.example) : '', deck, created: c.created || Date.now(),
     udecks: Array.isArray(c.udecks) && c.udecks.length ? c.udecks : undefined,   // принадлежность к своим колодам
-    known: !!(c.known ?? c.reps > 0), knownRev: !!c.knownRev, srs: normSrs(c) };
+    known: !!(c.known ?? c.reps > 0), knownRev: !!c.knownRev, srs: normSrs(c),
+    lapses: c.lapses && (c.lapses.f || c.lapses.r) ? { f: +c.lapses.f || 0, r: +c.lapses.r || 0 } : undefined };
 }
 // Интервальные повторения: для каждого направления (f — иероглиф→смысл, r — пиньинь→иероглиф) уровень l и дата d следующего показа
 const IVL = [1, 3, 7, 16, 35, 80, 180];               // через сколько дней показать снова после 1-го, 2-го… правильного ответа
@@ -67,7 +68,7 @@ function normSrs(c) {
   const s = {};
   for (const [k, f] of [['f', 'known'], ['r', 'knownRev']]) {
     const x = c.srs && c.srs[k];
-    if (x && typeof x.d === 'string' && Number.isInteger(x.l)) s[k] = { l: Math.max(0, Math.min(x.l, IVL.length - 1)), d: x.d.slice(0, 10) };
+    if (x && typeof x.d === 'string' && Number.isInteger(x.l)) { s[k] = { l: Math.max(0, Math.min(x.l, IVL.length - 1)), d: x.d.slice(0, 10) }; if (x.i > 0) s[k].i = Math.min(365, Math.round(x.i)); }
     else if (c[f] ?? (f === 'known' && c.reps > 0)) {   // выученное до появления повторений — разносим по ближайшей неделе
       const h = [...String(c.id || c.hanzi)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
       s[k] = { l: 1, d: dayKey(-(h % 7)) };
@@ -111,9 +112,13 @@ function log(f, n = 1) {
 }
 const todayStat = () => stats.days[dayKey()] || {};
 
-function toast(msg, v) {
-  const t = $('#toast'); t.textContent = tt(msg, v); t.classList.add('show');
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400);
+// Всплывающее сообщение; action = { label, fn } добавляет кнопку (например, «Отменить»)
+function toast(msg, v, action) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(tt(msg, v))}</span>` + (action ? `<button class="toast-btn">${esc(tt(action.label))}</button>` : '');
+  t.classList.toggle('has-action', !!action); t.classList.add('show');
+  if (action) t.querySelector('.toast-btn').onclick = () => { t.classList.remove('show'); action.fn(); };
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), action ? 6000 : 2400);
 }
 const updateCount = () => $('#count').textContent = cards.length;
 
@@ -171,6 +176,7 @@ function showView(name) {
   currentView = name;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.view === (name === 'learned' ? 'study' : name === 'lesson' ? 'lessons' : name)));
   VIEWS.forEach(v => $('#view-' + v).hidden = v !== name);
+  closeTip();
   if (name === 'study') buildQueue();
   if (name === 'write') nextWrite();
   if (name === 'list') renderList();
@@ -178,10 +184,13 @@ function showView(name) {
   if (name === 'lessons') renderLessons();
   if (name === 'decks') renderDecks();
   if (name === 'stats') renderStats();
+  if (['lessons', 'list', 'decks', 'write'].includes(name)) tipSoon(name, 500);
+  dispatchEvent(new CustomEvent('hc:view', { detail: name }));
 }
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => { practiceLearned = false; practiceSel = null; showView(b.dataset.view); });
 
 /* ---------- Режим изучения ---------- */
+let sess = { n: 0, ok: 0, learned: 0, t0: 0 };           // текущее занятие — для экрана итогов
 let queue = [], undoStack = [], flipped = false, revealed = false, includeKnown = false, practiceLearned = false, practiceSel = null;
 const inPractice = () => practiceLearned || !!practiceSel;   // тренировка выученных или выбранных слов
 const rev = () => settings.mode === 'rev';
@@ -204,10 +213,13 @@ function fillDeckFilter() {
   $('#batchSel').value = String(settings.batch);
   $('#goalSel').value = String(goal());
   const dn = (opts.find(o => o[0] === settings.deck) || [, ''])[1];
-  $('#studySum').textContent = `${dn} · ${tt('новых за раз: {n}', { n: settings.batch || tt('все') })}`;
+  $('#studySum').textContent = dn;
+  $('#studySettings').title = `${dn} · ${tt('новых за раз: {n}', { n: settings.batch || tt('все') })}`;
+  document.querySelectorAll('#modeSeg button').forEach(b => { b.title = tt(b.dataset.mode === 'rev' ? 'Пиньинь → иероглиф' : 'Иероглиф → смысл'); });
 }
-function buildQueue() {
+function buildQueue(keepSession) {
   fillDeckFilter();
+  if (!keepSession) sess = { n: 0, ok: 0, learned: 0, t0: 0 };
   if (practiceSel) queue = shuffle(practiceSel.filter(id => cards.some(c => c.id === id)));   // набор, выбранный на вкладке «Карточки»
   else if (practiceLearned) queue = shuffle(cards.filter(c => c[kf()]).map(c => c.id));
   else {                                                  // сначала повторения, срок которых настал, потом новые слова порцией
@@ -221,13 +233,16 @@ function buildQueue() {
 }
 $('#deckFilter').onchange = e => { settings.deck = e.target.value; saveSettings(); buildQueue(); };
 $('#batchSel').onchange = e => { settings.batch = +e.target.value; saveSettings(); buildQueue(); };
+document.addEventListener('click', e => { const d = $('#studySettings'); if (d.open && !d.contains(e.target)) d.open = false; });
 $('#goalSel').onchange = e => { settings.goal = +e.target.value; saveSettings(); renderToday(); };
 // Полоса «Сегодня»: цель на день, серия, сколько слов ждут повторения
 const nextDue = () => { const t = dayKey(); return cards.filter(c => inDeck(c) && c[kf()]).map(c => dueOf(c)).filter(d => d > t).sort()[0]; };
 function fmtDay(d) {
   const diff = Math.round((new Date(d) - new Date(dayKey())) / 864e5);
   if (diff === 1) return tt('завтра');
-  return new Date(d + 'T12:00').toLocaleDateString(settings.lang === 'ru' ? 'ru-RU' : settings.lang, { day: 'numeric', month: 'long' });
+  const dt = new Date(d + 'T12:00');
+  if (settings.lang === 'kk') return dt.getDate() + ' ' + ['қаңтар', 'ақпан', 'наурыз', 'сәуір', 'мамыр', 'маусым', 'шілде', 'тамыз', 'қыркүйек', 'қазан', 'қараша', 'желтоқсан'][dt.getMonth()];
+  return dt.toLocaleDateString(settings.lang === 'ru' ? 'ru-RU' : settings.lang, { day: 'numeric', month: 'long' });
 }
 function renderToday() {
   const done = todayStat().reviews || 0, g = goal(), due = dueCount(), st = streak();
@@ -236,9 +251,32 @@ function renderToday() {
   $('#goalNum').textContent = done >= g ? '✓' : done;
   $('#goalTxt').innerHTML = `<span class="long">${esc(tt('{a} из {b} за сегодня', { a: done, b: g }))}</span><span class="short">${done} / ${g}</span>`;
   $('#streakTxt').textContent = st ? tt('Серия: {n} дн.', { n: st }) : tt('Начните серию сегодня');
-  $('#dueChip').textContent = tt('Повторить: {n}', { n: due });
+  $('#streakNum').textContent = st; $('#streakChip').classList.toggle('on', st > 0);
+  $('#streakChip').title = st ? tt('Серия: {n} дн.', { n: st }) : tt('Начните серию сегодня');
+  $('#dueChip').innerHTML = `<span class="long">${esc(tt('Повторить: {n}', { n: due }))}</span><span class="short"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4"/></svg>${due}</span>`;
+  $('#dueChip').title = tt('Повторить: {n}', { n: due });
   $('#dueChip').classList.toggle('zero', !due);
   $('#undo').title = tt('← Назад'); $('#undo').setAttribute('aria-label', tt('← Назад'));
+}
+// Экран конца порции: если занимались — показываем итог занятия
+function endScreen(title, text, buttons) {
+  if (!sess.n) return `<div class="empty"><strong>${title}</strong>${text}<br>${buttons}</div>`;
+  const acc = Math.round(sess.ok / sess.n * 100), secs = Math.max(1, Math.round((Date.now() - sess.t0) / 1000));
+  const done = todayStat().reviews || 0, g = goal(), st = streak();
+  const goalLine = done >= g ? tt('Цель дня выполнена! Серия: {n} дн.', { n: st }) : tt('До цели дня осталось: {n}', { n: g - done });
+  return `<div class="summary">
+      <div class="sum-ring${done >= g ? ' done' : ''}" style="--p:${Math.min(1, done / g)}"><span>${done >= g ? '✓' : done + '/' + g}</span></div>
+      <h3>${title}</h3>
+      <div class="sum-grid">
+        <div><b>${sess.n}</b><span>${tt('ответов')}</span></div>
+        <div><b>${acc}%</b><span>${tt('Точность')}</span></div>
+        <div><b>${sess.learned}</b><span>${tt('новых слов')}</span></div>
+        <div><b>${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}</b><span>${tt('Время')}</span></div>
+      </div>
+      <p class="sum-goal">${goalLine}</p>
+      <p class="muted">${text}</p>
+      <div class="row center">${buttons}</div>
+    </div>`;
 }
 function renderStudy() {
   const area = $('#studyArea');
@@ -249,25 +287,23 @@ function renderStudy() {
   $('#includeKnown').disabled = $('#deckFilter').disabled = inPractice();
   $('#learnedBadge').textContent = cards.filter(c => c[kf()]).length;
   document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('active', b.dataset.mode === (rev() ? 'rev' : 'fwd')));
-  if (!cards.length) {
-    area.innerHTML = `<div class="empty"><strong>${tt('Пока нет карточек')}</strong>${tt('Добавьте первый иероглиф.')}<br><button class="btn primary" id="goAdd">${tt('Добавить карточку')}</button></div>`;
-    $('#goAdd').onclick = () => showView('list'); return;
-  }
+  $('#view-study').classList.toggle('is-welcome', !cards.length);
+  if (!cards.length) { renderWelcome(area); return; }
   if (!queue.length && practiceSel) {
-    area.innerHTML = `<div class="empty"><strong>${tt('Выбранные слова пройдены')}</strong>${tt('Слов в наборе: {n}.', { n: practiceSel.length })}<br>
-        <button class="btn primary" id="sAgain">${tt('Ещё раз')}</button> <button class="btn" id="sBack">${tt('К карточкам')}</button></div>`;
-    $('#sAgain').onclick = buildQueue;
+    area.innerHTML = endScreen(tt('Выбранные слова пройдены'), tt('Слов в наборе: {n}.', { n: practiceSel.length }),
+      `<button class="btn primary" id="sAgain">${tt('Ещё раз')}</button> <button class="btn" id="sBack">${tt('К карточкам')}</button>`);
+    $('#sAgain').onclick = () => buildQueue();
     $('#sBack').onclick = () => { practiceSel = null; showView('list'); };
     return;
   }
   if (!queue.length && practiceLearned) {
     const n = cards.filter(c => c[kf()]).length;
     area.innerHTML = n
-      ? `<div class="empty"><strong>${tt('Тренировка завершена')}</strong>${tt('Выученных слов: {n}.', { n })}<br>
-          <button class="btn primary" id="pAgain">${tt('Ещё раз')}</button> <button class="btn" id="pToLearned">${tt('К выученным')}</button></div>`
+      ? endScreen(tt('Тренировка завершена'), tt('Выученных слов: {n}.', { n }),
+          `<button class="btn primary" id="pAgain">${tt('Ещё раз')}</button> <button class="btn" id="pToLearned">${tt('К выученным')}</button>`)
       : `<div class="empty"><strong>${tt('Выученных слов не осталось')}</strong>${tt('Все слова вернулись в изучение.')}<br>
           <button class="btn primary" id="pExit">${tt('К изучению')}</button></div>`;
-    if (n) { $('#pAgain').onclick = buildQueue; $('#pToLearned').onclick = () => { practiceLearned = false; showView('learned'); }; }
+    if (n) { $('#pAgain').onclick = () => buildQueue(); $('#pToLearned').onclick = () => { practiceLearned = false; showView('learned'); }; }
     else $('#pExit').onclick = () => { practiceLearned = false; buildQueue(); };
     return;
   }
@@ -280,15 +316,15 @@ function renderStudy() {
     const next = nextDue();
     const when = next ? tt('Следующее повторение: {d}.', { d: fmtDay(next) }) : '';
     if (left) {
-      area.innerHTML = `<div class="empty"><strong>${tt('Порция закончена')}</strong>${tt('Ещё не выучено: {n}.', { n: left })} ${when}<br><button class="btn primary" id="nextBatch">${tt('Следующая порция')}</button></div>`;
-      $('#nextBatch').onclick = buildQueue; return;
+      area.innerHTML = endScreen(tt('Порция закончена'), tt('Ещё не выучено: {n}.', { n: left }) + ' ' + when, `<button class="btn primary" id="nextBatch">${tt('Следующая порция')}</button>`);
+      $('#nextBatch').onclick = () => buildQueue(); return;
     }
-    area.innerHTML = `<div class="empty"><strong>${tt('На сегодня всё')}</strong>${tt('Все слова выучены, повторений сейчас нет.')} ${when}<br><button class="btn" id="again">${tt('Повторить все досрочно')}</button></div>`;
+    area.innerHTML = endScreen(tt('На сегодня всё'), tt('Все слова выучены, повторений сейчас нет.') + ' ' + when, `<button class="btn" id="again">${tt('Повторить все досрочно')}</button>`);
     $('#again').onclick = () => { includeKnown = true; $('#includeKnown').checked = true; buildQueue(); }; return;
   }
   const c = cur();
   const isRev = c[kf()] && !inPractice();
-  const tag = `<span class="card-tag ${isRev ? 'rev' : 'new'}">${tt(isRev ? 'Повторение' : inPractice() ? 'Тренировка' : 'Новое слово')}</span><span class="card-left">${queue.length}</span>`;
+  const tag = `<div class="card-top"><span class="card-tag ${isRev ? 'rev' : 'new'}">${tt(isRev ? 'Повторение' : inPractice() ? 'Тренировка' : 'Новое слово')}</span><span class="card-left">${tt('осталось {n}', { n: queue.length })}</span></div>`;
   const front = rev()
     ? `<div class="pinyin big-pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div><span class="hint">${tt('Вспомните иероглиф, затем переверните')}</span>`
     : `${grid(c.hanzi, 'big')}<span class="hint">${tt('Нажмите, чтобы перевернуть')}</span>`;
@@ -300,26 +336,100 @@ function renderStudy() {
         <div class="face front">${tag}${front}</div>
         <div class="face back">${tag}${back}</div>
       </button>
+      <button class="card-menu-btn" id="cardMenuBtn" aria-label="${tt('Действия с карточкой')}" title="${tt('Действия с карточкой')}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
     </div>
     <div class="tools" id="tools" ${rev() ? 'hidden' : ''}>
       <button class="btn small" id="say">${tt('Озвучить')}</button>
       <button class="btn small" id="strokes">${tt('Порядок черт')}</button>
       <button class="btn small" id="decomp">${tt('Разбор')}</button>
     </div>
-    <div id="showRow"><button class="btn primary wide" id="show">${tt('Показать ответ')}</button></div>
+    ${settings.typeMode ? `<form id="typeRow" class="type-row" autocomplete="off"><input id="typeIn" autocapitalize="off" autocorrect="off" spellcheck="false" lang="${rev() ? 'zh' : ''}"
+        placeholder="${tt(rev() ? 'Напишите иероглиф' : 'Пиньинь (ni3 hao3) или перевод')}"><button class="btn primary">${tt('Проверить')}</button></form>` : ''}
+    <div id="typeFb" class="type-fb" hidden></div>
+    <div id="showRow"${settings.typeMode ? ' class="show-quiet"' : ''}><button class="btn ${settings.typeMode ? '' : 'primary '}wide" id="show">${tt(settings.typeMode ? 'Не помню — показать ответ' : 'Показать ответ')}</button></div>
     <div class="grades two" id="gradeRow" hidden>
       <button class="btn g0" data-k="0"><span>${tt('Не знаю')}</span><kbd>←</kbd></button>
       <button class="btn g2" data-k="1"><span>${tt('Знаю')}</span><kbd>→</kbd></button>
     </div>
     <p class="kbd-hint">${tt('Пробел — перевернуть · ← не знаю · → знаю')}</p>
     <p class="legend-tones">${tt('Тоны:')} <b class="t1">1</b><b class="t2">2</b><b class="t3">3</b><b class="t4">4</b><b class="t5">${tt('лёгкий')}</b></p>`;
-  $('#card').onclick = flip;
+  $('#card').onclick = () => { if (swipedAt && Date.now() - swipedAt < 400) return; flip(); };
   $('#show').onclick = flip;
+  bindSwipe($('#card'));
+  if (settings.typeMode) {
+    $('#typeRow').onsubmit = e => { e.preventDefault(); checkTyped(c); };
+    if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => { const i = $('#typeIn'); if (i) i.focus(); }, 60);
+  }
   $('#say').onclick = () => speak(c.hanzi, c.pinyin);
   prefetchAudio(c.hanzi, c.pinyin); const nx = cards.find(x => x.id === queue[1]); if (nx) prefetchAudio(nx.hanzi, nx.pinyin);
   $('#strokes').onclick = () => openStrokes(c.hanzi);
   $('#decomp').onclick = () => window.Extras && window.Extras.openDecomp(c.hanzi);
   $('#gradeRow').onclick = e => { const b = e.target.closest('[data-k]'); if (b) answer(b.dataset.k === '1'); };
+  $('#cardMenuBtn').onclick = e => { e.stopPropagation(); closeTip(); openCardMenu(c, $('#cardMenuBtn')); };
+  if (currentView === 'study') {
+    const done = todayStat().reviews || 0, t = settings.tips || {};
+    if (!t.card) tipSoon('card'); else if (done >= 1 && !t.today) tipSoon('today'); else if (done >= 4 && !t.menu) tipSoon('menu');
+  }
+}
+// Свайп после переворота: вправо — «Знаю», влево — «Не знаю»
+let swipedAt = 0;
+function bindSwipe(card) {
+  let st = null;
+  const scene = card.parentElement;
+  const reset = () => { card.style.transition = ''; card.style.transform = ''; scene.style.setProperty('--sw', 0); scene.dataset.sw = ''; };
+  card.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' || !revealed) return; st = { x: e.clientX, y: e.clientY, dx: 0, on: false }; });
+  card.addEventListener('pointermove', e => {
+    if (!st) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.on && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) { st.on = true; card.setPointerCapture(e.pointerId); card.style.transition = 'none'; }
+    if (!st.on) return;
+    st.dx = dx;
+    card.style.transform = `translateX(${dx}px) rotate(${dx / 22}deg)${flipped ? ' rotateY(180deg)' : ''}`;
+    scene.style.setProperty('--sw', Math.min(1, Math.abs(dx) / 110)); scene.dataset.sw = dx > 0 ? 'yes' : 'no';
+  });
+  const end = () => {
+    if (!st) return; const { on, dx } = st; st = null;
+    if (!on) return;
+    swipedAt = Date.now();
+    if (Math.abs(dx) > 95) {
+      card.style.transition = 'transform .2s ease-in'; card.style.transform = `translateX(${dx > 0 ? 130 : -130}vw) rotate(${dx > 0 ? 18 : -18}deg)${flipped ? ' rotateY(180deg)' : ''}`;
+      setTimeout(() => answer(dx > 0), 170);
+    } else reset();
+  };
+  card.addEventListener('pointerup', end); card.addEventListener('pointercancel', () => { st = null; reset(); });
+}
+// Ответ вводом: пиньинь (с тонами знаками или цифрами), перевод или иероглиф
+function typedVerdict(c, raw) {
+  const v = raw.trim().toLowerCase(); if (!v) return 'bad';
+  if ([...v].some(isHan)) return v.replace(/\s/g, '') === c.hanzi ? 'ok' : 'bad';
+  if (rev()) return 'bad';
+  const want = sylls(c.pinyin).map(x => [plain(x), toneOf(x)]);
+  const flat = s => s.replace(/[^a-zü]/g, '');
+  const u = v.replace(/v/g, 'ü').replace(/u:/g, 'ü');
+  if (/[1-5]/.test(u) || /[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]/.test(u)) {        // пиньинь с тонами
+    const got = /[1-5]/.test(u) ? [...u.matchAll(/([a-zü]+)([1-5])?/g)].map(m => [m[1], m[2] ? +m[2] : 5]) : sylls(u).map(x => [plain(x), toneOf(x)]);
+    if (flat(got.map(g => g[0]).join('')) === flat(want.map(w => w[0]).join(''))) {
+      const sameSplit = got.length === want.length;
+      return sameSplit && got.every((g, i) => g[1] === want[i][1]) ? 'ok' : 'tones';
+    }
+  } else if (flat(u) && flat(u) === flat(want.map(w => w[0]).join(''))) return 'notone';  // пиньинь без тонов — слово помните, тоны не указаны
+  const variants = new Set();
+  for (const t of [tx(c), c.ru, ...Object.values(c.tr || {}), ...Object.values(c.trUser || {})])
+    for (const x of String(t || '').toLowerCase().replace(/\([^)]*\)/g, '').split(/[;,/]|\s—\s/)) { const y = x.trim(); if (y) variants.add(y); }
+  for (const y of variants) if (y === v || (v.length >= 4 && (y.startsWith(v) || y.split(/\s+/).includes(v)))) return 'ok';
+  return 'bad';
+}
+function checkTyped(c) {
+  const val = $('#typeIn').value, r = typedVerdict(c, val);
+  $('#typeIn').disabled = true; $('#typeRow').querySelector('button').disabled = true;
+  const fb = $('#typeFb'); fb.hidden = false; fb.className = 'type-fb ' + (r === 'bad' ? 'bad' : 'ok');
+  fb.innerHTML = r === 'ok' ? tt('Верно!') : r === 'tones' ? tt('Почти: проверьте тоны — {p}', { p: py(c.pinyin) })
+    : r === 'notone' ? tt('Верно! С тонами: {p}', { p: py(c.pinyin) }) : tt('Неверно. Правильный ответ на обороте.');
+  if (r === 'notone') fb.className = 'type-fb ok';
+  if (!flipped) flip();
+  const sug = r === 'ok' || r === 'notone' ? '.g2' : '.g0';
+  document.querySelectorAll('#gradeRow .btn').forEach(b => b.classList.remove('suggest'));
+  const b = $('#gradeRow ' + sug); b.classList.add('suggest'); b.focus();
 }
 function flip() {
   if (!$('#card')) return;
@@ -327,18 +437,32 @@ function flip() {
   $('#card').classList.toggle('flipped', flipped);
   if (flipped && !revealed) {
     revealed = true; $('#showRow').hidden = true; $('#gradeRow').hidden = false; $('#tools').hidden = false;
+    const tr = $('#typeRow'); if (tr) tr.hidden = true;
+    closeTip(); tipSoon('grade', 550);
     if (settings.autoSpeak) speak(cur().hanzi, cur().pinyin);
   }
 }
 function answer(known) {
+  closeTip();
   const id = queue.shift(), c = cards.find(x => x.id === id), f = kf(), k = sk();
-  undoStack.push({ id, prev: c[f], prevS: c.srs && c.srs[k] ? { ...c.srs[k] } : null, requeued: !known });
+  undoStack.push({ id, prev: c[f], prevS: c.srs && c.srs[k] ? { ...c.srs[k] } : null, prevL: c.lapses ? { ...c.lapses } : undefined, requeued: !known, known, wasNew: !c[f] });
   const s = c.srs || (c.srs = {});
   if (known) {
-    if (!c[f]) { s[k] = { l: 0, d: dayKey(-IVL[0]) }; log('learned'); }            // новое слово — завтра первое повторение
-    else if (!inPractice()) { const l = Math.min(((s[k] && s[k].l) ?? 0) + 1, IVL.length - 1); s[k] = { l, d: dayKey(-IVL[l]) }; }
+    if (!c[f]) { s[k] = { l: 0, d: dayKey(-IVL[0]), i: IVL[0] }; log('learned'); sess.learned++; }   // новое слово — завтра первое повторение
+    else if (!inPractice()) {
+      // «сила памяти»: чем чаще слово забывали, тем медленнее растёт интервал
+      const p = s[k] || { l: 0 }, lap = (c.lapses && c.lapses[k]) || 0, ease = Math.max(1.3, 2.5 - 0.3 * lap);
+      const l = Math.min(p.l + 1, IVL.length - 1), prevI = p.i || IVL[p.l] || 1;
+      const i = l <= 1 ? IVL[l] : Math.min(365, Math.max(l + 1, Math.round(Math.min(IVL[l] * 1.4, Math.max(IVL[l] * 0.5, prevI * ease)))));
+      s[k] = { l, d: dayKey(-i), i };
+    }
     c[f] = true;
-  } else { c[f] = false; delete s[k]; }                                           // забыл — слово снова учим с нуля
+  } else {
+    if (c[f] && !inPractice()) c.lapses = { f: 0, r: 0, ...(c.lapses || {}), [k]: ((c.lapses && c.lapses[k]) || 0) + 1 };
+    c[f] = false; delete s[k];                                                    // забыл — слово снова учим с нуля
+  }
+  if (!sess.t0) sess.t0 = Date.now();
+  sess.n++; if (known) sess.ok++;
   if (!Object.keys(s).length) delete c.srs;
   saveCards();
   const before = todayStat().reviews || 0;
@@ -351,7 +475,8 @@ function answer(known) {
 function undo() {
   const h = undoStack.pop(); if (!h) return;
   const c = cards.find(x => x.id === h.id); if (!c) return renderStudy();
-  c[kf()] = h.prev;
+  c[kf()] = h.prev; c.lapses = h.prevL;
+  sess.n = Math.max(0, sess.n - 1); if (h.known) sess.ok = Math.max(0, sess.ok - 1); if (h.known && h.wasNew) sess.learned = Math.max(0, sess.learned - 1);
   if (h.prevS) (c.srs || (c.srs = {}))[sk()] = h.prevS; else if (c.srs) { delete c.srs[sk()]; if (!Object.keys(c.srs).length) delete c.srs; }
   saveCards();
   if (h.requeued) { const i = queue.lastIndexOf(h.id); if (i > -1) queue.splice(i, 1); log('again', -1); }
@@ -366,7 +491,7 @@ $('#modeSeg').onclick = e => {
   settings.mode = b.dataset.mode; saveSettings(); buildQueue();
 };
 document.addEventListener('keydown', e => {
-  if ($('#view-study').hidden || !queue.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.closest('#langSw') || document.querySelector('dialog[open]')) return;
+  if ($('#view-study').hidden || !queue.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.closest('#langSw') || document.querySelector('dialog[open]') || !menu.hidden) return;
   if (e.code === 'Space') { e.preventDefault(); flip(); }
   else if (revealed && (e.key === 'ArrowRight' || e.key === '2')) answer(true);
   else if (revealed && (e.key === 'ArrowLeft' || e.key === '1')) answer(false);
@@ -374,6 +499,197 @@ document.addEventListener('keydown', e => {
 $('#autoSpeak').checked = settings.autoSpeak;
 $('#autoSpeak').onchange = e => { settings.autoSpeak = e.target.checked; saveSettings(); };
 $('#includeKnown').onchange = e => { includeKnown = e.target.checked; buildQueue(); };
+$('#typeMode').checked = !!settings.typeMode;
+$('#typeMode').onchange = e => { settings.typeMode = e.target.checked; saveSettings(); flipped = revealed = false; renderStudy(); };
+
+/* ---------- Первое знакомство: приветствие и подсказки ---------- */
+function renderWelcome(area) {
+  area.innerHTML = `<div class="welcome">
+      <div class="welcome-seal" aria-hidden="true"><b>汉</b><b>字</b></div>
+      <h2>${tt('Добро пожаловать в HanziCards')}</h2>
+      <p class="muted">${tt('Учите китайские иероглифы по карточкам. Слова, которые вы знаете, возвращаются всё реже — через 1, 3, 7 дней и дальше, поэтому запоминаются надолго.')}</p>
+      <button class="btn primary wide" data-start="hsk">${tt('Начать с HSK 1 — 300 первых слов')}</button>
+      <div class="w-alt"><button class="btn" data-start="lesson">${tt('Сначала урок «Знакомство»')}</button><button class="btn" data-start="own">${tt('Добавить свои слова')}</button></div>
+      <div class="w-how">${tt('Как это работает')}</div>
+      <ol class="w-steps">
+        <li><span>1</span>${tt('Посмотрите на иероглиф и вспомните, что он значит')}</li>
+        <li><span>2</span>${tt('Нажмите на карточку — увидите перевод, пиньинь и услышите произношение')}</li>
+        <li><span>3</span>${tt('Отметьте «Знаю» или «Не знаю» — остальное приложение запомнит само')}</li>
+      </ol>
+    </div>`;
+  area.onclick = e => {
+    const b = e.target.closest('[data-start]'); if (!b) return;
+    area.onclick = null;
+    if (b.dataset.start === 'hsk') { addDeck('hsk3-1', true); settings.deck = 'all'; saveSettings(); buildQueue(); }
+    else if (b.dataset.start === 'lesson') startLesson(LESSONS[0] && LESSONS[0].id);
+    else { showView('list'); $('#addBox').open = true; setTimeout(() => { const q = $('#dictQ'); if (q) q.focus(); }, 50); }
+  };
+}
+// Подсказки: показываются один раз, привязаны к элементу. Кнопка «?» в шапке показывает их заново.
+const TIPS = {
+  card: ['#card', 'Вспомните значение и нажмите на карточку — она перевернётся.'],
+  grade: ['#gradeRow', 'Отметьте честно. «Знаю» — слово вернётся завтра, потом через 3, 7 дней и реже. «Не знаю» — повторим ещё раз сегодня.'],
+  today: ['#today', 'Кружок — ваша цель на день. Выполняйте её каждый день, чтобы росла серия. Цель и колоду можно поменять в строке выше.'],
+  menu: ['#cardMenuBtn', 'Здесь можно изменить карточку, удалить её или убрать из своей колоды — прямо во время учёбы.'],
+  lessons: ['#lessonsBody .lesson-card:not(.tone-card) .btn', 'Уроки — короткие игры на 5 минут: найди пару, собери предложение, пропущенное слово. Начните с первого.'],
+  list: ['#addBox > summary', 'Добавляйте слова из словаря: откройте этот блок и введите слово по-русски, пиньинь или иероглиф.'],
+  decks: ['#newDeckForm', 'Создайте свою колоду: например, «Слова из учебника». Добавляйте в неё слова через «Выбрать» на вкладке «Карточки» и делитесь ссылкой.'],
+  write: ['#hwBox', 'Рисуйте черты по порядку пальцем или мышью. Ошиблись три раза — появится подсказка.']
+};
+let tipEl = null;
+function closeTip() { if (tipEl) { tipEl.remove(); tipEl = null; } }
+function tip(key) {
+  const tips = settings.tips || {};
+  if (tips[key] || tipEl || document.querySelector('dialog[open]') || !TIPS[key]) return;
+  const [sel, text] = TIPS[key], target = document.querySelector(sel);
+  if (!target || !target.offsetParent) return;
+  settings.tips = { ...tips, [key]: 1 }; saveSettings();
+  tipEl = document.createElement('div'); tipEl.className = 'coach'; tipEl.setAttribute('role', 'dialog');
+  tipEl.innerHTML = `<p>${esc(tt(text))}</p><div class="coach-row"><button class="linkbtn" data-off>${tt('Больше не показывать')}</button><button class="btn small primary" data-ok>${tt('Понятно')}</button></div><i class="coach-arrow"></i>`;
+  document.body.appendChild(tipEl);
+  const place = () => {
+    if (!tipEl) return;
+    const r = target.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+    const below = r.bottom + h + 16 < innerHeight - (innerWidth <= 640 ? 70 : 0) || r.top < h + 16;
+    const top = below ? r.bottom + 12 : r.top - h - 12;
+    const left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2));
+    tipEl.style.top = (top + scrollY) + 'px'; tipEl.style.left = left + 'px';
+    tipEl.classList.toggle('above', !below);
+    tipEl.querySelector('.coach-arrow').style.left = Math.max(16, Math.min(w - 16, r.left + r.width / 2 - left)) + 'px';
+  };
+  const rr = target.getBoundingClientRect();
+  if (rr.top < 0 || rr.bottom > innerHeight) target.scrollIntoView({ block: 'center' });
+  place(); requestAnimationFrame(place);
+  tipEl.onclick = e => {
+    if (e.target.closest('[data-off]')) { settings.tips = Object.fromEntries(Object.keys(TIPS).map(k => [k, 1])); saveSettings(); }
+    if (e.target.closest('[data-ok],[data-off]')) closeTip();
+  };
+}
+addEventListener('resize', closeTip);
+const tipSoon = (key, ms = 350) => setTimeout(() => tip(key), ms);
+
+// Кнопка «?»: справка и повтор подсказок
+const guideDlg = document.createElement('dialog'); guideDlg.id = 'guideDlg'; document.body.appendChild(guideDlg);
+function openGuide() {
+  const rows = [['Учить', 'Карточки с интервальными повторениями. Кружок сверху — цель на день, «Повторить» — сколько слов ждут повторения.'],
+    ['Уроки', 'Короткие игры по темам и тренировка тонов на слух.'], ['Писать', 'Прописи: рисуете иероглиф по чертам, приложение проверяет порядок.'],
+    ['Карточки', 'Все ваши слова, словарь для добавления новых и разбор иероглифа — нажмите на знак.'],
+    ['Колоды', 'Готовые наборы HSK и ваши собственные колоды, которыми можно поделиться по ссылке.'], ['Статистика', 'Сколько вы занимались и сколько слов выучили.']];
+  guideDlg.innerHTML = `<h2 class="dlg-h">${tt('Как пользоваться')}</h2>
+    <ol class="w-steps">
+      <li><span>1</span>${tt('Посмотрите на иероглиф и вспомните, что он значит')}</li>
+      <li><span>2</span>${tt('Нажмите на карточку — увидите перевод, пиньинь и услышите произношение')}</li>
+      <li><span>3</span>${tt('Отметьте «Знаю» или «Не знаю» — остальное приложение запомнит само')}</li>
+    </ol>
+    <dl class="guide-list">${rows.map(([a, b]) => `<dt>${tt(a)}</dt><dd>${tt(b)}</dd>`).join('')}</dl>
+    <p class="muted small">${tt('Клавиши на компьютере: пробел — перевернуть, ← — не знаю, → — знаю.')}</p>
+    <div class="row end"><button class="btn primary" type="button" data-close>${tt('Понятно')}</button></div>`;
+  guideDlg.onclick = e => { if (e.target === guideDlg || e.target.closest('[data-close]')) guideDlg.close(); };
+  guideDlg.showModal();
+}
+$('#helpBtn').onclick = e => {
+  e.stopPropagation(); closeTip();
+  openMenu($('#helpBtn'), [
+    { icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>', label: tt('Как пользоваться'), fn: openGuide },
+    { icon: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg>', label: tt('Показать подсказки заново'), fn: () => { settings.tips = {}; saveSettings(); toast('Подсказки снова включены'); showView(currentView === 'lesson' ? 'lessons' : currentView); } },
+    { icon: '<svg viewBox="0 0 24 24"><path d="M4 19l5-14 5 14M6 14h6M15 19l3-8 3 8M16 16.5h4"/></svg>', label: tt(settings.big ? 'Обычный размер текста' : 'Крупный текст'), fn: () => { settings.big = !settings.big; saveSettings(); applyBig(); } },
+    { icon: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>', label: tt('Сохранить резервную копию'), fn: () => $('#exportBtn').click() }
+  ]);
+};
+
+/* ---------- Меню карточки: убрать из колоды, изменить, удалить — не уходя со страницы ---------- */
+const menu = document.createElement('div'); menu.className = 'pop-menu'; menu.hidden = true; menu.setAttribute('role', 'menu');
+document.body.appendChild(menu);
+const ICON = {
+  out: '<svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20l4-1L19 8a2.1 2.1 0 0 0-3-3L5 16z"/></svg>',
+  skip: '<svg viewBox="0 0 24 24"><path d="M5 5l8 7-8 7zM15 5v14"/></svg>',
+  know: '<svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>',
+  del: '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>'
+};
+function openMenu(anchor, items) {
+  menu.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button role="menuitem" data-i="${i}" class="${it.danger ? 'danger' : ''}">${it.icon || ''}<span>${esc(it.label)}</span></button>`).join('');
+  menu._items = items; menu.hidden = false;
+  const r = anchor.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight;
+  let top = r.bottom + 6 + scrollY; if (r.bottom + mh + 12 > innerHeight) top = r.top - mh - 6 + scrollY;
+  menu.style.top = Math.max(8 + scrollY, top) + 'px';
+  menu.style.left = Math.max(8, Math.min(innerWidth - mw - 8, r.right - mw)) + 'px';
+  menu.querySelector('button').focus();
+}
+const closeMenu = () => { menu.hidden = true; };
+menu.onclick = e => { const b = e.target.closest('button[data-i]'); if (!b) return; const it = menu._items[+b.dataset.i]; closeMenu(); it.fn(); };
+document.addEventListener('click', e => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) closeMenu(); });
+addEventListener('resize', closeMenu);
+
+function openCardMenu(c, anchor, ctx = 'study') {
+  const items = [];
+  for (const id of c.udecks || []) { const n = udeckName(id); if (n) items.push({ icon: ICON.out, label: tt('Убрать из колоды «{name}»', { name: n }), fn: () => removeFromUDeck(c, id, ctx) }); }
+  items.push({ icon: ICON.edit, label: tt('Изменить'), fn: () => openEdit(c) });
+  if (ctx === 'study') {
+    if (!inPractice() && !c[kf()]) items.push({ icon: ICON.know, label: tt('Уже знаю — показать через неделю'), fn: () => knowLong(c) });
+    if (queue.length > 1) items.push({ icon: ICON.skip, label: tt('Пропустить'), fn: () => { queue.push(queue.shift()); flipped = revealed = false; renderStudy(); } });
+  }
+  items.push('-', { icon: ICON.del, label: tt('Удалить карточку'), danger: true, fn: () => deleteCard(c, ctx) });
+  openMenu(anchor, items);
+}
+function rerenderAfterEdit(ctx) {
+  if (ctx === 'study') { flipped = revealed = false; renderStudy(); } else renderList();
+  updateCount();
+}
+function removeFromUDeck(c, id, ctx) {
+  const prev = c.udecks ? [...c.udecks] : undefined, qi = queue.indexOf(c.id);
+  c.udecks = (c.udecks || []).filter(x => x !== id); if (!c.udecks.length) delete c.udecks;
+  const leaves = ctx === 'study' && settings.deck === id && qi > -1;           // учим именно эту колоду — слово уходит из очереди
+  if (leaves) queue = queue.filter(x => x !== c.id);
+  saveCards(); rerenderAfterEdit(ctx);
+  toast('Убрано из «{name}»', { name: udeckName(id) }, { label: 'Отменить', fn: () => {
+    c.udecks = prev; saveCards(); if (leaves) queue.splice(Math.min(qi, queue.length), 0, c.id); rerenderAfterEdit(ctx);
+  } });
+}
+function deleteCard(c, ctx) {
+  const ci = cards.indexOf(c), qi = queue.indexOf(c.id);
+  cards = cards.filter(x => x !== c); queue = queue.filter(x => x !== c.id); selected.delete(c.id);
+  if (editingId === c.id) resetForm();
+  saveCards(); rerenderAfterEdit(ctx);
+  toast('Карточка удалена', null, { label: 'Отменить', fn: () => {
+    cards.splice(Math.min(ci, cards.length), 0, c); if (qi > -1) queue.splice(Math.min(qi, queue.length), 0, c.id);
+    saveCards(); rerenderAfterEdit(ctx);
+  } });
+}
+function knowLong(c) {
+  const f = kf(), k = sk(), prev = { k: c[f], s: c.srs && c.srs[k] ? { ...c.srs[k] } : null }, qi = queue.indexOf(c.id);
+  c[f] = true; (c.srs || (c.srs = {}))[k] = { l: 2, d: dayKey(-IVL[2]) };
+  queue = queue.filter(x => x !== c.id); saveCards(); rerenderAfterEdit('study');
+  toast('Покажем снова через {n} дней', { n: IVL[2] }, { label: 'Отменить', fn: () => {
+    c[f] = prev.k; if (prev.s) c.srs[k] = prev.s; else { delete c.srs[k]; if (!Object.keys(c.srs).length) delete c.srs; }
+    if (qi > -1) queue.splice(Math.min(qi, queue.length), 0, c.id); saveCards(); rerenderAfterEdit('study');
+  } });
+}
+// Окно «Изменить карточку» — правка прямо поверх текущего экрана
+const editDlg = document.createElement('dialog'); editDlg.id = 'editDlg'; document.body.appendChild(editDlg);
+function openEdit(c) {
+  editDlg.innerHTML = `<form method="dialog" class="edit-form" autocomplete="off">
+      <h2 class="dlg-h">${tt('Изменить карточку')}</h2>
+      <div class="fields">
+        <label><span>${tt('Иероглиф')}</span><input name="h" class="hanzi-input" required value="${esc(c.hanzi)}"></label>
+        <label><span>${tt('Пиньинь')}</span><input name="p" required value="${esc(c.pinyin)}"></label>
+        <label><span>${tt('Перевод')}</span><input name="t" required value="${esc(tx(c))}"></label>
+      </div>
+      <label class="ex-field"><span>${tt('Пример предложения (необязательно)')}</span><textarea name="e" rows="2">${esc(c.example || '')}</textarea></label>
+      <div class="row end"><button class="btn" value="cancel" formnovalidate>${tt('Отмена')}</button><button class="btn primary" value="ok">${tt('Сохранить')}</button></div>
+    </form>`;
+  const ctx = currentView === 'study' ? 'study' : 'list';
+  editDlg.onclose = () => {
+    if (editDlg.returnValue !== 'ok') return;
+    const f = editDlg.querySelector('form'), v = n => f.elements[n].value.trim();
+    if (!v('h') || !v('p') || !v('t')) return;
+    c.hanzi = v('h'); c.pinyin = v('p'); c.example = v('e');
+    if (c.deck) c.trUser = { ...(c.trUser || {}), [settings.lang]: v('t') }; else c.ru = v('t');
+    saveCards(); rerenderAfterEdit(ctx); toast('Сохранено');
+  };
+  editDlg.returnValue = ''; editDlg.showModal();
+}
 
 /* ---------- Выученные слова ---------- */
 function renderLearned() {
@@ -456,7 +772,10 @@ function nextWrite() {
   }
   if (!hwReady()) { area.innerHTML = `<div class="empty"><strong>${tt('Нужен интернет')}</strong>${tt('Библиотека черт не загрузилась.')}</div>`; return; }
   const choices = pool.length > 1 ? pool.filter(c => c.id !== wq.id) : pool;
-  const c = choices[Math.floor(Math.random() * choices.length)];
+  // сначала слова, которые пора повторить, затем уже выученные, затем любые
+  const t = dayKey(), due = choices.filter(c => c.known && dueOf(c, 'f') <= t), known = choices.filter(c => c.known);
+  const from = due.length && Math.random() < .75 ? due : known.length && Math.random() < .6 ? known : choices;
+  const c = from[Math.floor(Math.random() * from.length)];
   wq = { id: c.id, ws: [], cur: 0, err: 0, hints: 0 };
   area.innerHTML = `
     <div class="prompt"><div class="pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div></div>
@@ -497,7 +816,7 @@ function finishWrite() {
 /* ---------- Список ---------- */
 let editingId = null;
 const deckShort = id => (anyDeck(id) || {}).short || '';
-const statusOf = c => `<span class="chip${c.known ? ' on' : ''}">${tt('Узнаю')}</span><span class="chip rev${c.knownRev ? ' on' : ''}">${tt('Вспоминаю')}</span>`
+const statusOf = c => (c.known ? `<span class="chip on">${tt('Узнаю')}</span>` : '') + (c.knownRev ? `<span class="chip rev on">${tt('Вспоминаю')}</span>` : '')
   + (c.deck ? `<span class="chip deck">${esc(deckShort(c.deck))}</span>` : '')
   + (c.udecks || []).map(id => udeckName(id)).filter(Boolean).map(n => `<span class="chip udeck">${esc(n)}</span>`).join('');
 function renderList() {
@@ -513,9 +832,8 @@ function renderList() {
       <div><div class="p">${py(c.pinyin)}</div><div class="t">${esc(tx(c))}</div>
         ${c.example ? `<div class="ex">${esc(c.example)}</div>` : ''}<div class="s">${statusOf(c)}</div></div>
       <div class="actions">
-        <button class="btn small" data-say="${c.id}">${tt('Звук')}</button>
-        <button class="btn small" data-edit="${c.id}">${tt('Изменить')}</button>
-        <button class="btn small danger" data-del="${c.id}">${tt('Удалить')}</button>
+        <button class="icon-btn small" data-say="${c.id}" aria-label="${tt('Звук')}" title="${tt('Звук')}"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6"/></svg></button>
+        <button class="icon-btn small" data-menu="${c.id}" aria-label="${tt('Действия с карточкой')}" title="${tt('Действия с карточкой')}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
       </div>
     </li>`).join('')
     : `<li class="empty">${cards.length ? tt('Ничего не найдено') : tt('Список пуст — добавьте первую карточку выше')}</li>`;
@@ -530,6 +848,8 @@ $('#list').onclick = e => {
     li.classList.toggle('picked', selected.has(id)); li.querySelector('input').checked = selected.has(id);
     updateSelectUI(); return;
   }
+  const mb = e.target.closest('[data-menu]'); if (mb) return openCardMenu(cards.find(x => x.id === mb.dataset.menu), mb, 'list');
+  const sb = e.target.closest('[data-say]'); if (sb) { const c = cards.find(x => x.id === sb.dataset.say); return speak(c.hanzi, c.pinyin); }
   const { say, edit, del } = e.target.dataset;
   const hz = e.target.closest('.item .h'); if (hz && window.Extras) return window.Extras.openDecomp(hz.textContent);
   if (say) { const c = cards.find(x => x.id === say); speak(c.hanzi, c.pinyin); }
@@ -600,6 +920,7 @@ $('#exportBtn').onclick = () => {
   a.href = URL.createObjectURL(blob);
   a.download = `hanzi-cards-${dayKey()}.json`;
   a.click(); URL.revokeObjectURL(a.href);
+  settings.lastBackup = Date.now(); saveSettings();
 };
 $('#importBtn').onclick = () => $('#importFile').click();
 $('#importFile').onchange = async e => {
@@ -636,6 +957,39 @@ const goal = () => settings.goal || 20;
 // день засчитывается в серию, если выполнена цель или пройден урок
 const active = i => { const d = stats.days[dayKey(i)]; return d && ((d.reviews || 0) >= goal() || d.lessons > 0); };
 function streak() { let n = 0, i = active(0) ? 0 : 1; while (active(i)) { n++; i++; } return n; }
+function bestStreak() {
+  const ds = Object.keys(stats.days).sort(); let best = 0, run = 0, prev = null;
+  for (const d of ds) {
+    const x = stats.days[d]; if (!((x.reviews || 0) >= goal() || x.lessons > 0)) { run = 0; prev = d; continue; }
+    run = prev && (new Date(d) - new Date(prev)) / 864e5 === 1 && run ? run + 1 : 1; best = Math.max(best, run); prev = d;
+  }
+  return Math.max(best, streak());
+}
+// Достижения: [ключ, иконка, название, текущее значение, цель]
+function achievements() {
+  const known = cards.filter(c => c.known).length, bs = bestStreak();
+  const lessonsDone = LESSONS.filter(l => lessonProgress[l.id]).length, lessons3 = LESSONS.filter(l => (lessonProgress[l.id] || {}).stars === 3).length;
+  const writes = Object.values(stats.days).reduce((a, d) => a + (d.writes || 0), 0), tones = (lessonProgress.__tones || {}).best || 0;
+  return [
+    ['w10', '十', 'Первые 10 слов', known, 10], ['w50', '五十', '50 слов', known, 50], ['w100', '百', '100 слов', known, 100],
+    ['w300', '三百', '300 слов — весь HSK 1', known, 300], ['w1000', '千', '1000 слов', known, 1000],
+    ['s3', '3', 'Серия 3 дня', bs, 3], ['s7', '7', 'Неделя без пропусков', bs, 7], ['s30', '30', 'Месяц без пропусков', bs, 30],
+    ['l1', '课', 'Первый урок', lessonsDone, 1], ['l3', '★', 'Все уроки на три звезды', lessons3, LESSONS.length || 1],
+    ['t90', 'ˇ', 'Тоны на 90%', tones, 90], ['wr50', '写', '50 прописей', writes, 50],
+    ['ud', '★', 'Своя колода', userDecks.length, 1]
+  ];
+}
+// Прогноз по колодам: когда будут выучены все слова при нынешнем темпе
+function forecasts() {
+  const pace7 = Array.from({ length: 7 }, (_, i) => (stats.days[dayKey(i)] || {}).learned || 0).reduce((a, b) => a + b, 0) / 7;
+  return [...DECKS, ...PREMIUM].map(d => {
+    const mine = cards.filter(c => c.deck === d.id); if (!mine.length) return null;
+    const left = mine.filter(c => !c.known).length;
+    const pace = pace7 >= 0.5 ? pace7 : 0, perDay = pace || Math.max(1, settings.batch || 10);
+    const date = dayKey(-Math.ceil(left / perDay));
+    return { d, total: mine.length, left, pace, date };
+  }).filter(Boolean);
+}
 function renderStats() {
   const t = todayStat(), n = cards.length;
   const known = cards.filter(c => c.known).length, knownRev = cards.filter(c => c.knownRev).length;
@@ -646,23 +1000,60 @@ function renderStats() {
   });
   const max = Math.max(1, ...days.map(d => d.v));
   const bar = (k, g) => `<div class="stack"><i style="width:${k / Math.max(1, n) * 100}%;background:${g}"></i></div>`;
+  const st = streak(), ach = achievements(), got = ach.filter(a => a[3] >= a[4]).length;
+  const fc = forecasts();
   $('#statsBody').innerHTML = `
+    <div class="stat-hero">
+      <div class="hero-main"><div class="hero-flame${st ? ' on' : ''}"><svg viewBox="0 0 24 24"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.5 1 2.5 2 3 0-3 0-5.5 1-8.5z"/></svg></div>
+        <div><b>${st}</b><span>${tt('дней подряд')}</span></div></div>
+      <div class="hero-side"><div><b>${known}</b><span>${tt('слов выучено')}</span></div><div><b>${t.reviews || 0}</b><span>${tt('ответов сегодня')}</span></div></div>
+      <button class="btn small" id="shareStats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v6h14v-6"/></svg>${tt('Поделиться успехами')}</button>
+    </div>
+    ${fc.length ? `<div class="panel-title">${tt('Прогноз')}</div><div class="forecast">${fc.map(f => `<div class="fc-row">
+        <div class="fc-top"><b>${esc(f.d.short || L(f.d.title))}</b><span class="muted">${tt('выучено {a} из {b}', { a: f.total - f.left, b: f.total })}</span></div>
+        <div class="meter"><i style="width:${(f.total - f.left) / f.total * 100}%"></i></div>
+        <p class="muted">${!f.left ? tt('Все слова выучены — отлично!') : f.pace ? tt('В вашем темпе ({p} новых в день) — примерно к {d}.', { p: Math.round(f.pace * 10) / 10, d: fmtDay(f.date) }) : tt('Если учить по {p} новых слов в день — примерно к {d}.', { p: Math.max(1, settings.batch || 10), d: fmtDay(f.date) })}</p></div>`).join('')}</div>` : ''}
+    <div class="panel-title">${tt('Достижения')} <span class="muted">${got} / ${ach.length}</span></div>
+    <div class="ach">${ach.map(([k, ic, name, v, goalV]) => { const ok = v >= goalV; return `<div class="ach-i${ok ? ' ok' : ''}" title="${esc(tt(name))}">
+        <div class="ach-b">${esc(ic)}</div><div class="ach-n">${esc(tt(name))}</div>${ok ? '' : `<div class="ach-p"><i style="width:${Math.min(100, v / goalV * 100)}%"></i></div><div class="ach-v">${Math.min(v, goalV)} / ${goalV}</div>`}</div>`; }).join('')}</div>
+    <div class="panel-title">${tt('Сегодня')}</div>
     <div class="tiles">
-      <div class="tile"><b>${t.reviews || 0}</b><span>${tt('ответов сегодня')}</span></div>
       <div class="tile"><b>${acc}</b><span>${tt('точность сегодня')}</span></div>
-      <div class="tile"><b>${streak()}</b><span>${tt('дней подряд')}</span></div>
       <div class="tile"><b>${dueCount()}</b><span>${tt('повторить сегодня')}</span></div>
       <div class="tile"><b>${t.writes || 0}</b><span>${tt('написано сегодня')}</span></div>
-      <div class="tile"><b>${known}</b><span>${tt('узнаю')}</span></div>
-      <div class="tile"><b>${knownRev}</b><span>${tt('вспоминаю иероглиф')}</span></div>
       <div class="tile"><b>${Object.entries(lessonProgress).reduce((a, [k, p]) => a + (k.startsWith('__') ? 0 : p.runs || 0), 0)}</b><span>${tt('уроков пройдено')}</span></div>
     </div>
     <div class="panel-title">${tt('Прогресс колоды (всего {n})', { n })}</div>
-    <div class="legend"><span>${tt('Иероглиф → смысл:')} ${known}</span></div>${bar(known, 'linear-gradient(90deg,var(--jade),var(--sky))')}
-    <div class="legend"><span>${tt('Пиньинь → иероглиф:')} ${knownRev}</span></div>${bar(knownRev, 'linear-gradient(90deg,var(--violet),var(--rose))')}
+    <div class="legend"><span>${tt('Иероглиф → смысл:')} ${known}</span></div>${bar(known, 'var(--accent)')}
+    <div class="legend"><span>${tt('Пиньинь → иероглиф:')} ${knownRev}</span></div>${bar(knownRev, 'var(--t4)')}
     <div class="panel-title">${tt('Активность за 14 дней')}</div>
     <div class="bars">${days.map(d => `<div class="bar" title="${d.v}"><i class="${d.v ? '' : 'zero'}" style="height:${d.v / max * 80}%"></i>${d.label}</div>`).join('')}</div>`;
+  $('#shareStats').onclick = shareProgress;
 }
+// Картинка «Мои успехи» 1080×1080 для соцсетей
+async function shareProgress() {
+  try { await document.fonts.ready; } catch {}
+  const S = 1080, cv = document.createElement('canvas'); cv.width = cv.height = S; const x = cv.getContext('2d');
+  const known = cards.filter(c => c.known).length, st = streak();
+  const sample = cards.filter(c => c.known && [...c.hanzi].length === 1).slice(-6).map(c => c.hanzi);
+  x.fillStyle = '#EFF3F1'; x.fillRect(0, 0, S, S);
+  x.fillStyle = '#FFFFFF'; roundRect(x, 60, 60, S - 120, S - 120, 56); x.fill();
+  // печать
+  x.save(); x.translate(150, 170); x.rotate(-0.06); x.fillStyle = '#C23B2E'; roundRect(x, -50, -64, 100, 128, 16); x.fill();
+  x.fillStyle = '#fff'; x.font = '700 46px "LXGW WenKai GB Screen", "Kaiti SC", serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText('汉', 0, -28); x.fillText('字', 0, 30); x.restore();
+  x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillStyle = '#17201C'; x.font = '600 44px Onest, system-ui, sans-serif'; x.fillText('HanziCards', 230, 186);
+  x.textAlign = 'center'; x.fillStyle = '#1E6B52'; x.font = '700 260px Onest, system-ui, sans-serif'; x.fillText(String(known), S / 2, 560);
+  x.fillStyle = '#17201C'; x.font = '500 52px Onest, system-ui, sans-serif'; x.fillText(tt('иероглифов уже знаю'), S / 2, 650);
+  if (st) { x.fillStyle = '#B07A12'; x.font = '600 44px Onest, system-ui, sans-serif'; x.fillText(tt('Серия: {n} дн.', { n: st }), S / 2, 730); }
+  if (sample.length) { x.fillStyle = '#65726C'; x.font = '400 72px "LXGW WenKai GB Screen", "Kaiti SC", serif'; x.fillText(sample.join('  '), S / 2, 850); }
+  x.fillStyle = '#65726C'; x.font = '400 34px Onest, system-ui, sans-serif'; x.fillText(location.host + location.pathname.replace(/\/$/, ''), S / 2, 950);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const file = new File([blob], 'hanzicards.png', { type: 'image/png' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], text: tt('Учу китайский в HanziCards') }); return; } catch {} }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'hanzicards.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function roundRect(x, l, t, w, h, r) { x.beginPath(); x.moveTo(l + r, t); x.arcTo(l + w, t, l + w, t + h, r); x.arcTo(l + w, t + h, l, t + h, r); x.arcTo(l, t + h, l, t, r); x.arcTo(l, t, l + w, t, r); x.closePath(); }
 
 /* ---------- Колоды ---------- */
 function renderDecks() {
@@ -736,7 +1127,7 @@ $('#decksBody').onclick = e => {
   if (add) addDeck(add);
   if (rm) removeDeck(rm);
 };
-function addDeck(id) {
+function addDeck(id, quiet) {
   const d = DECKS.find(x => x.id === id); if (!d) return;
   const have = new Set(cards.map(c => c.hanzi + '|' + c.pinyin));
   let added = 0;
@@ -744,7 +1135,8 @@ function addDeck(id) {
     if (have.has(hanzi + '|' + pinyin)) continue;      // уже есть — не дублируем
     cards.push(norm({ hanzi, pinyin, ru: tr.ru, tr, example: example || '', deck: id })); added++;
   }
-  saveCards(); updateCount(); renderDecks();
+  saveCards(); updateCount(); if (currentView === 'decks') renderDecks();
+  if (quiet) return toast('Добавлено карточек: {n}', { n: added });
   added ? toast('Добавлено карточек: {n}', { n: added }) : toast('Все слова уже есть в ваших карточках');
 }
 function removeDeck(id) {
@@ -874,7 +1266,7 @@ function renderLessons() {
   }
   const tb = lessonProgress.__tones;
   const toneCard = `<div class="form deck lesson-card tone-card">
-      <div class="deck-top"><div class="deck-badge tone-badge" aria-hidden="true">ˉˊˇˋ</div>
+      <div class="deck-top"><div class="deck-badge tone-badge" aria-hidden="true"><b class="t1">ā</b><b class="t2">á</b><b class="t3">ǎ</b><b class="t4">à</b></div>
         <div><h2>${tt('Тренировка тонов')}</h2><p class="muted">${tt('Слушайте слово и отмечайте тон каждого слога')}</p></div></div>
       <div class="lesson-meta"><span class="muted">${tb ? tt('Лучший результат: {n}%', { n: tb.best }) : tt('10 слов за раунд')}</span></div>
       <div class="row"><button class="btn primary" id="startTones">${tt('Начать')}</button></div></div>`;
@@ -1233,6 +1625,8 @@ function stageResult() {
   };
 }
 
+const applyBig = () => document.documentElement.classList.toggle('big', !!settings.big);
+
 /* ---------- Тема: авто / светлая / тёмная ---------- */
 const THEMES = ['auto', 'light', 'dark'];
 const THEME_NAMES = { auto: 'Тема: как в системе', light: 'Тема: светлая', dark: 'Тема: тёмная' };
@@ -1240,6 +1634,7 @@ function applyTheme() {
   if (!THEMES.includes(settings.theme)) settings.theme = 'auto';
   if (settings.theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = settings.theme;
   const b = $('#themeBtn'); b.dataset.t = settings.theme; b.title = tt(THEME_NAMES[settings.theme]); b.setAttribute('aria-label', b.title);
+  $('#helpBtn').title = tt('Справка и подсказки'); $('#helpBtn').setAttribute('aria-label', $('#helpBtn').title);
 }
 $('#themeBtn').onclick = () => {
   settings.theme = THEMES[(THEMES.indexOf(settings.theme) + 1) % 3]; saveSettings(); applyTheme();
@@ -1252,7 +1647,7 @@ function applyStatic() {
   document.title = tt('Иероглифы — карточки');
   document.querySelectorAll('[data-i18n]').forEach(el => { el.dataset.src ??= el.textContent.trim(); el.textContent = tt(el.dataset.src); });
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.dataset.srcph ??= el.getAttribute('placeholder'); el.setAttribute('placeholder', tt(el.dataset.srcph)); });
-  updateLangUI(); applyTheme();
+  updateLangUI(); applyTheme(); applyBig();
   $('#formTitle').textContent = tt(editingId ? 'Редактирование' : 'Новая карточка');
   $('#fSubmit').textContent = tt(editingId ? 'Сохранить' : 'Добавить');
   fillDeckFilter(); fillListDeck();
@@ -1303,7 +1698,7 @@ function snapshot() {
     v: 1,
     cards: cards.map(c => { const o = { ...c }; if (o.deck && DECKS.some(d => d.id === o.deck)) delete o.tr; return o; }),   // переводы бесплатных колод восстановятся из decks.js
     stats, lessons: lessonProgress, userDecks,
-    settings: { autoSpeak: settings.autoSpeak, mode: settings.mode, deck: settings.deck, batch: settings.batch, lang: settings.lang, theme: settings.theme, goal: settings.goal }
+    settings: { autoSpeak: settings.autoSpeak, mode: settings.mode, deck: settings.deck, batch: settings.batch, lang: settings.lang, theme: settings.theme, goal: settings.goal, tips: settings.tips, typeMode: settings.typeMode, big: settings.big }
   };
 }
 function applyData(d) {
@@ -1339,3 +1734,12 @@ buildLangMenu();
 applyStatic();
 updateCount();
 showView('study');
+// Напоминание о резервной копии для тех, кто учится без аккаунта (не чаще раза в неделю)
+setTimeout(() => {
+  const loggedIn = window.Auth && window.Auth.user, now = Date.now(), week = 7 * 864e5;
+  if (loggedIn || cards.filter(c => c.known).length < 30) return;
+  if (now - (settings.lastBackup || 0) < 2 * week || now - (settings.backupAsk || 0) < week) return;
+  settings.backupAsk = now; saveSettings();
+  toast(window.Auth ? 'Прогресс хранится только в этом браузере. Войдите в аккаунт или сохраните копию.' : 'Прогресс хранится только в этом браузере. Сохраните копию на всякий случай.', null,
+    { label: 'Сохранить копию', fn: () => $('#exportBtn').click() });
+}, 4000);

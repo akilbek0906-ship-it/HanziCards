@@ -199,5 +199,16 @@
     };
   })();
 
+  /* ---------- Анонимная статистика посещений (GoatCounter, без cookies) ---------- */
+  const GC = ((window.SUPABASE_CONFIG || {}).analytics || {}).goatcounter;
+  if (GC && /^[a-z0-9-]{2,40}$/.test(GC)) {
+    window.goatcounter = { no_onload: true };
+    const sc = document.createElement('script'); sc.async = true; sc.src = 'https://gc.zgo.at/count.js';
+    sc.dataset.goatcounter = `https://${GC}.goatcounter.com/count`;
+    sc.onload = () => { try { window.goatcounter.count({ path: location.pathname + '#study' }); } catch {} };
+    document.head.appendChild(sc);
+    addEventListener('hc:view', e => { try { window.goatcounter.count && window.goatcounter.count({ path: location.pathname + '#' + e.detail }); } catch {} });
+  }
+
   window.Extras = { openDecomp, shareDeck, loadDict };
 })();

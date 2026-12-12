@@ -16,8 +16,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-screen-web@1.530.0/lxgwwenkaigbscreen/result.min.css" rel="stylesheet">
-<script>/* тема до отрисовки, чтобы не мигало */try{var t=(JSON.parse(localStorage.getItem('hanzi-settings-v1'))||{}).theme;if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
-<link rel="stylesheet" href="style.css?v=15">
+<script>/* тема до отрисовки, чтобы не мигало */try{var t=(JSON.parse(localStorage.getItem('hanzi-settings-v1'))||{}).theme;if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;if((JSON.parse(localStorage.getItem('hanzi-settings-v1'))||{}).big)document.documentElement.classList.add('big')}catch(e){}</script>
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <div id="stale" hidden style="background:#ffc857;color:#222;padding:10px 14px;font:14px/1.4 system-ui,sans-serif;text-align:center">
@@ -31,6 +31,9 @@
     <div class="top-right">
       <button class="icon-btn install-btn" id="installBtn" type="button" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+      </button>
+      <button class="icon-btn" id="helpBtn" type="button">
+        <svg class="i-help" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.9.7c0 1.7-2.4 2.1-2.4 3.8"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></svg>
       </button>
       <button class="icon-btn" id="themeBtn" type="button">
         <svg class="i-auto" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg>
@@ -62,27 +65,31 @@
 
 <main>
   <section id="view-study" class="view">
-    <div class="seg" id="modeSeg">
-      <button data-mode="fwd" data-i18n>Иероглиф → смысл</button>
-      <button data-mode="rev" data-i18n>Пиньинь → иероглиф</button>
-    </div>
-    <details class="study-settings" id="studySettings">
-      <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span id="studySum"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
-      <div class="settings-body">
-        <div class="filters">
-          <label><span data-i18n>Колода</span> <select id="deckFilter"></select></label>
-          <label><span data-i18n>Новых за раз</span> <select id="batchSel"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="50">50</option><option value="0" data-i18n>все</option></select></label>
-          <label><span data-i18n>Цель на день</span> <select id="goalSel"><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="50">50</option><option value="100">100</option></select></label>
+    <div class="study-head">
+      <details class="study-settings" id="studySettings">
+        <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5C6 5.5 8.5 5.5 12 7c3.5-1.5 6-1.5 8-.5V18c-2-1-4.5-1-8 .5-3.5-1.5-6-1.5-8-.5z"/><path d="M12 7v11.5"/></svg><span id="studySum"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+        <div class="settings-body">
+          <div class="filters">
+            <label><span data-i18n>Колода</span> <select id="deckFilter"></select></label>
+            <label><span data-i18n>Новых за раз</span> <select id="batchSel"><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="50">50</option><option value="0" data-i18n>все</option></select></label>
+            <label><span data-i18n>Цель на день</span> <select id="goalSel"><option value="10">10</option><option value="20">20</option><option value="30">30</option><option value="50">50</option><option value="100">100</option></select></label>
+          </div>
+          <div class="opts">
+            <label class="check"><input type="checkbox" id="includeKnown"> <span data-i18n>Повторять и известные</span></label>
+            <label class="check"><input type="checkbox" id="autoSpeak"> <span data-i18n>Озвучка ответа</span></label>
+            <label class="check"><input type="checkbox" id="typeMode"> <span data-i18n>Отвечать вводом</span></label>
+          </div>
         </div>
-        <div class="opts">
-          <label class="check"><input type="checkbox" id="includeKnown"> <span data-i18n>Повторять и известные</span></label>
-          <label class="check"><input type="checkbox" id="autoSpeak"> <span data-i18n>Озвучка ответа</span></label>
-        </div>
+      </details>
+      <div class="seg mode-seg" id="modeSeg">
+        <button data-mode="fwd"><span class="long" data-i18n>Иероглиф → смысл</span><span class="short" aria-hidden="true">字 → Aa</span></button>
+        <button data-mode="rev"><span class="long" data-i18n>Пиньинь → иероглиф</span><span class="short" aria-hidden="true">Aa → 字</span></button>
       </div>
-    </details>
+    </div>
     <div class="today" id="today">
       <div class="goal-ring" id="goalRing" style="--p:0"><span id="goalNum">0</span></div>
       <div class="today-txt"><b id="goalTxt"></b><span id="streakTxt" class="muted"></span></div>
+      <span class="streak-chip" id="streakChip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5.3 1.5 1 2.5 2 3 0-3 0-5.5 1-8.5z"/></svg><b id="streakNum">0</b></span>
       <span class="due-chip" id="dueChip"></span>
       <span class="spacer"></span>
       <button class="icon-btn small" id="undo" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
@@ -214,19 +221,19 @@
 <div id="toast" class="toast" role="status"></div>
 <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.7.3/dist/hanzi-writer.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
-<script src="config.js?v=15"></script>
-<script src="i18n.js?v=15"></script>
-<script src="decks.js?v=15"></script>
-<script src="lessons.js?v=15"></script>
-<script src="app.js?v=15"></script>
-<script src="auth.js?v=15"></script>
-<script src="extras.js?v=15"></script>
+<script src="config.js?v=17"></script>
+<script src="i18n.js?v=17"></script>
+<script src="decks.js?v=17"></script>
+<script src="lessons.js?v=17"></script>
+<script src="app.js?v=17"></script>
+<script src="auth.js?v=17"></script>
+<script src="extras.js?v=17"></script>
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 <script>
   // Если браузер подтянул старые файлы вперемешку с новыми — подскажем, что делать
   (function () {
     var css = getComputedStyle(document.documentElement).getPropertyValue('--v').trim();
-    if (window.__app !== 15 || css !== '15') document.getElementById('stale').hidden = false;
+    if (window.__app !== 17 || css !== '17') document.getElementById('stale').hidden = false;
   })();
 </script>
 </body>
