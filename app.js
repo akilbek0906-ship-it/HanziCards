@@ -1,5 +1,5 @@
 'use strict';
-window.__app = 17;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
+window.__app = 18;   // номер версии; index.html сверяет его, чтобы заметить устаревший кэш
 const KEYS = { cards: 'hanzi-cards-v1', stats: 'hanzi-stats-v1', set: 'hanzi-settings-v1', lessons: 'hanzi-lessons-v1', udecks: 'hanzi-userdecks-v1' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,6 +22,13 @@ function py(p) {
     out.push(m.map(x => `<span class="t${toneOf(x)}">${esc(x)}</span>`).join(''));
   }
   return out.join("'");
+}
+
+/* ---------- Линия тонов: мелодия слова, нарисованная по слогам ---------- */
+const TONE_PATH = { 1: 'M4 8H40', 2: 'M4 26C16 25 30 18 40 6', 3: 'M4 14C10 27 20 31 26 26S36 14 40 8', 4: 'M4 6C14 9 28 18 40 29', 5: 'M22 18h.01' };
+function toneLine(p) {
+  const ss = (String(p).replace(/['’\s-]/g, '').match(SYL) || []).slice(0, 5); if (!ss.length) return '';
+  return `<svg class="tone-line" viewBox="0 0 ${ss.length * 44} 34" style="width:${ss.length * 44}px" aria-hidden="true">${ss.map((x, i) => `<path class="tl${toneOf(x)}" pathLength="1" style="animation-delay:${.25 + i * .22}s" transform="translate(${i * 44} 0)" d="${TONE_PATH[toneOf(x)]}"/>`).join('')}</svg>`;
 }
 
 /* ---------- Иероглифы в клетках 田字格 (как в прописях) ---------- */
@@ -152,13 +159,29 @@ function prefetchAudio(text, pinyin) {          // заранее готовим
   urls.set(k, u); u.then(v => { u.ready = v; }); return u;
 }
 const player = new Audio();
-function speak(text, pinyin) {
+let lastSpoken = { t: '', at: 0 };
+// auto — звук сам по себе (после переворота, в игре): при выключенном звуке молчим; если человек нажал сам — предлагаем включить
+function speak(text, pinyin, auto) {
+  if (settings.mute) { if (!auto) toast('Звук выключен', null, { label: 'Включить', fn: () => { setMute(false); speak(text, pinyin); } }); return; }
   const k = audioKey(text, pinyin);
   if (!k) return speakTTS(text);
-  const play = url => { if (!url) return speakTTS(text); player.pause(); player.src = url; player.currentTime = 0; player.play().catch(() => speakTTS(text)); };
+  const again = !auto && lastSpoken.t === k && Date.now() - lastSpoken.at < 5000;     // нажали ещё раз — повторяем медленнее
+  lastSpoken = { t: again ? '' : k, at: Date.now() };
+  const play = url => { if (settings.mute) return; if (!url) return speakTTS(text); player.pause(); player.src = url; player.currentTime = 0; player.playbackRate = again ? .65 : 1; player.play().catch(e => { if (e && e.name !== 'AbortError') speakTTS(text); }); };
   const u = prefetchAudio(text, pinyin);
   if (u.ready) play(u.ready); else u.then(play);
 }
+function setMute(m) {
+  settings.mute = !!m; saveSettings();
+  if (m) { player.pause(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+  updateSoundUI();
+}
+function updateSoundUI() {
+  const b = $('#soundBtn'); b.setAttribute('aria-pressed', !!settings.mute); b.classList.toggle('muted-on', !!settings.mute);
+  b.title = tt(settings.mute ? 'Включить звук' : 'Выключить звук'); b.setAttribute('aria-label', b.title);
+  $('#setSound').checked = !settings.mute;
+}
+$('#soundBtn').onclick = () => { setMute(!settings.mute); toast(settings.mute ? 'Звук выключен' : 'Звук включён'); };
 function speakTTS(text) {
   if (!('speechSynthesis' in window)) return toast('Браузер не поддерживает озвучку');
   speechSynthesis.cancel();
@@ -170,13 +193,22 @@ function speakTTS(text) {
 }
 
 /* ---------- Вкладки ---------- */
-const VIEWS = ['study', 'write', 'list', 'decks', 'stats', 'learned', 'lessons', 'lesson'];
-let currentView = 'study';
+const VIEWS = ['home', 'study', 'write', 'list', 'decks', 'stats', 'learned', 'lessons', 'lesson'];
+const TITLES = { home: 'Главная', study: 'Учить', write: 'Писать', list: 'Слова', decks: 'Колоды', stats: 'Прогресс', learned: 'Выученные слова', lessons: 'Уроки', lesson: 'Уроки' };
+const PARENT = { learned: 'study', lesson: 'lessons', write: 'study', decks: 'list' };   // какая вкладка подсвечена на телефоне, где их меньше
+let currentView = 'home';
 function showView(name) {
   currentView = name;
-  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.view === (name === 'learned' ? 'study' : name === 'lesson' ? 'lessons' : name)));
+  document.querySelectorAll('.tab').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === (name === 'learned' || name === 'lesson' ? PARENT[name] : name));
+    b.classList.toggle('parent', b.dataset.view === PARENT[name]);
+    b.classList.contains('active') ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  });
+  $('#pageTitle').textContent = tt(TITLES[name]);
+  document.body.dataset.page = name;
   VIEWS.forEach(v => $('#view-' + v).hidden = v !== name);
   closeTip();
+  if (name === 'home') renderHome();
   if (name === 'study') buildQueue();
   if (name === 'write') nextWrite();
   if (name === 'list') renderList();
@@ -185,8 +217,10 @@ function showView(name) {
   if (name === 'decks') renderDecks();
   if (name === 'stats') renderStats();
   if (['lessons', 'list', 'decks', 'write'].includes(name)) tipSoon(name, 500);
+  if (name !== 'lesson') scrollTo(0, 0);
   dispatchEvent(new CustomEvent('hc:view', { detail: name }));
 }
+document.addEventListener('click', e => { const g = e.target.closest('[data-go]'); if (g) { practiceLearned = false; practiceSel = null; showView(g.dataset.go); } });
 document.querySelectorAll('.tab').forEach(b => b.onclick = () => { practiceLearned = false; practiceSel = null; showView(b.dataset.view); });
 
 /* ---------- Режим изучения ---------- */
@@ -233,7 +267,11 @@ function buildQueue(keepSession) {
 }
 $('#deckFilter').onchange = e => { settings.deck = e.target.value; saveSettings(); buildQueue(); };
 $('#batchSel').onchange = e => { settings.batch = +e.target.value; saveSettings(); buildQueue(); };
-document.addEventListener('click', e => { const d = $('#studySettings'); if (d.open && !d.contains(e.target)) d.open = false; });
+const wide = matchMedia('(min-width:1080px)');
+const syncWide = () => { $('#studySettings').open = wide.matches; };
+wide.addEventListener('change', syncWide); syncWide();
+$('#studySettings summary').addEventListener('click', e => { if (wide.matches) e.preventDefault(); });
+document.addEventListener('click', e => { const d = $('#studySettings'); if (!wide.matches && d.open && !d.contains(e.target)) d.open = false; });
 $('#goalSel').onchange = e => { settings.goal = +e.target.value; saveSettings(); renderToday(); };
 // Полоса «Сегодня»: цель на день, серия, сколько слов ждут повторения
 const nextDue = () => { const t = dayKey(); return cards.filter(c => inDeck(c) && c[kf()]).map(c => dueOf(c)).filter(d => d > t).sort()[0]; };
@@ -328,10 +366,10 @@ function renderStudy() {
   const front = rev()
     ? `<div class="pinyin big-pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div><span class="hint">${tt('Вспомните иероглиф, затем переверните')}</span>`
     : `${grid(c.hanzi, 'big')}<span class="hint">${tt('Нажмите, чтобы перевернуть')}</span>`;
-  const back = `${grid(c.hanzi, 'small')}<div class="pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div>`
+  const back = `${grid(c.hanzi, 'small')}${toneLine(c.pinyin)}<div class="pinyin">${py(c.pinyin)}</div><div class="ru">${esc(tx(c))}</div>`
     + (c.example ? `<div class="ex">${esc(c.example)}</div>` : '');
   area.innerHTML = `
-    <div class="scene">
+    <div class="scene" data-tone="${toneOf((c.pinyin.match(SYL) || [''])[0])}">
       <button class="card" id="card" aria-label="${tt('Перевернуть карточку')}">
         <div class="face front">${tag}${front}</div>
         <div class="face back">${tag}${back}</div>
@@ -368,7 +406,7 @@ function renderStudy() {
   $('#cardMenuBtn').onclick = e => { e.stopPropagation(); closeTip(); openCardMenu(c, $('#cardMenuBtn')); };
   if (currentView === 'study') {
     const done = todayStat().reviews || 0, t = settings.tips || {};
-    if (!t.card) tipSoon('card'); else if (done >= 1 && !t.today) tipSoon('today'); else if (done >= 4 && !t.menu) tipSoon('menu');
+    if (!t.card) tipSoon('card'); else if (done >= 1 && !t.today) tipSoon('today'); else if (done >= 2 && !t.sound) tipSoon('sound'); else if (done >= 4 && !t.menu) tipSoon('menu');
   }
 }
 // Свайп после переворота: вправо — «Знаю», влево — «Не знаю»
@@ -439,7 +477,7 @@ function flip() {
     revealed = true; $('#showRow').hidden = true; $('#gradeRow').hidden = false; $('#tools').hidden = false;
     const tr = $('#typeRow'); if (tr) tr.hidden = true;
     closeTip(); tipSoon('grade', 550);
-    if (settings.autoSpeak) speak(cur().hanzi, cur().pinyin);
+    if (settings.autoSpeak) speak(cur().hanzi, cur().pinyin, true);
   }
 }
 function answer(known) {
@@ -491,7 +529,7 @@ $('#modeSeg').onclick = e => {
   settings.mode = b.dataset.mode; saveSettings(); buildQueue();
 };
 document.addEventListener('keydown', e => {
-  if ($('#view-study').hidden || !queue.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.closest('#langSw') || document.querySelector('dialog[open]') || !menu.hidden) return;
+  if ($('#view-study').hidden || !queue.length || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || document.querySelector('dialog[open]') || !menu.hidden) return;
   if (e.code === 'Space') { e.preventDefault(); flip(); }
   else if (revealed && (e.key === 'ArrowRight' || e.key === '2')) answer(true);
   else if (revealed && (e.key === 'ArrowLeft' || e.key === '1')) answer(false);
@@ -520,7 +558,7 @@ function renderWelcome(area) {
   area.onclick = e => {
     const b = e.target.closest('[data-start]'); if (!b) return;
     area.onclick = null;
-    if (b.dataset.start === 'hsk') { addDeck('hsk3-1', true); settings.deck = 'all'; saveSettings(); buildQueue(); }
+    if (b.dataset.start === 'hsk') { addDeck('hsk3-1', true); settings.deck = 'all'; saveSettings(); showView('study'); }
     else if (b.dataset.start === 'lesson') startLesson(LESSONS[0] && LESSONS[0].id);
     else { showView('list'); $('#addBox').open = true; setTimeout(() => { const q = $('#dictQ'); if (q) q.focus(); }, 50); }
   };
@@ -529,11 +567,12 @@ function renderWelcome(area) {
 const TIPS = {
   card: ['#card', 'Вспомните значение и нажмите на карточку — она перевернётся.'],
   grade: ['#gradeRow', 'Отметьте честно. «Знаю» — слово вернётся завтра, потом через 3, 7 дней и реже. «Не знаю» — повторим ещё раз сегодня.'],
-  today: ['#today', 'Кружок — ваша цель на день. Выполняйте её каждый день, чтобы росла серия. Цель и колоду можно поменять в строке выше.'],
+  sound: ['#soundBtn', 'Здесь можно выключить весь звук. Нажмите «Озвучить» дважды подряд — слово прозвучит медленнее.'],
+  today: ['#today', 'Кружок — ваша цель на день. Выполняйте её каждый день, чтобы росла серия. Цель и колоду можно поменять рядом, в настройках учёбы.'],
   menu: ['#cardMenuBtn', 'Здесь можно изменить карточку, удалить её или убрать из своей колоды — прямо во время учёбы.'],
   lessons: ['#lessonsBody .lesson-card:not(.tone-card) .btn', 'Уроки — короткие игры на 5 минут: найди пару, собери предложение, пропущенное слово. Начните с первого.'],
   list: ['#addBox > summary', 'Добавляйте слова из словаря: откройте этот блок и введите слово по-русски, пиньинь или иероглиф.'],
-  decks: ['#newDeckForm', 'Создайте свою колоду: например, «Слова из учебника». Добавляйте в неё слова через «Выбрать» на вкладке «Карточки» и делитесь ссылкой.'],
+  decks: ['#newDeckForm', 'Создайте свою колоду: например, «Слова из учебника». Добавляйте в неё слова через «Выбрать» на вкладке «Слова» и делитесь ссылкой.'],
   write: ['#hwBox', 'Рисуйте черты по порядку пальцем или мышью. Ошиблись три раза — появится подсказка.']
 };
 let tipEl = null;
@@ -573,8 +612,8 @@ const guideDlg = document.createElement('dialog'); guideDlg.id = 'guideDlg'; doc
 function openGuide() {
   const rows = [['Учить', 'Карточки с интервальными повторениями. Кружок сверху — цель на день, «Повторить» — сколько слов ждут повторения.'],
     ['Уроки', 'Короткие игры по темам и тренировка тонов на слух.'], ['Писать', 'Прописи: рисуете иероглиф по чертам, приложение проверяет порядок.'],
-    ['Карточки', 'Все ваши слова, словарь для добавления новых и разбор иероглифа — нажмите на знак.'],
-    ['Колоды', 'Готовые наборы HSK и ваши собственные колоды, которыми можно поделиться по ссылке.'], ['Статистика', 'Сколько вы занимались и сколько слов выучили.']];
+    ['Слова', 'Все ваши слова, словарь для добавления новых и разбор иероглифа — нажмите на знак.'],
+    ['Колоды', 'Готовые наборы HSK и ваши собственные колоды, которыми можно поделиться по ссылке.'], ['Прогресс', 'Сколько вы занимались и сколько слов выучили.']];
   guideDlg.innerHTML = `<h2 class="dlg-h">${tt('Как пользоваться')}</h2>
     <ol class="w-steps">
       <li><span>1</span>${tt('Посмотрите на иероглиф и вспомните, что он значит')}</li>
@@ -587,15 +626,26 @@ function openGuide() {
   guideDlg.onclick = e => { if (e.target === guideDlg || e.target.closest('[data-close]')) guideDlg.close(); };
   guideDlg.showModal();
 }
-$('#helpBtn').onclick = e => {
-  e.stopPropagation(); closeTip();
-  openMenu($('#helpBtn'), [
-    { icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>', label: tt('Как пользоваться'), fn: openGuide },
-    { icon: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v4h4"/></svg>', label: tt('Показать подсказки заново'), fn: () => { settings.tips = {}; saveSettings(); toast('Подсказки снова включены'); showView(currentView === 'lesson' ? 'lessons' : currentView); } },
-    { icon: '<svg viewBox="0 0 24 24"><path d="M4 19l5-14 5 14M6 14h6M15 19l3-8 3 8M16 16.5h4"/></svg>', label: tt(settings.big ? 'Обычный размер текста' : 'Крупный текст'), fn: () => { settings.big = !settings.big; saveSettings(); applyBig(); } },
-    { icon: '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>', label: tt('Сохранить резервную копию'), fn: () => $('#exportBtn').click() }
-  ]);
+/* ---------- Настройки ---------- */
+function renderSettings() {
+  updateSoundUI(); $('#setAuto').checked = settings.autoSpeak; $('#setBig').checked = !!settings.big;
+  $('#setLang').innerHTML = Object.entries(LANGS).map(([k, n]) => `<button type="button" class="set-opt${k === settings.lang ? ' active' : ''}" data-lang="${k}" lang="${k}" aria-pressed="${k === settings.lang}">${esc(n)}</button>`).join('');
+  document.querySelectorAll('#setTheme button').forEach(b => { const on = b.dataset.themeV === settings.theme; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
+}
+$('#helpBtn').onclick = () => { closeTip(); renderSettings(); $('#setDlg').showModal(); };
+$('#setClose').onclick = () => $('#setDlg').close();
+$('#setDlg').addEventListener('click', e => { if (e.target.id === 'setDlg') $('#setDlg').close(); });
+$('#setSound').onchange = e => setMute(!e.target.checked);
+$('#setAuto').onchange = e => { settings.autoSpeak = $('#autoSpeak').checked = e.target.checked; saveSettings(); };
+$('#setBig').onchange = e => { settings.big = e.target.checked; saveSettings(); applyBig(); };
+$('#setLang').onclick = e => { const b = e.target.closest('[data-lang]'); if (b) { setLang(b.dataset.lang); renderSettings(); } };
+$('#setTheme').onclick = e => {
+  const b = e.target.closest('[data-theme-v]'); if (!b) return;
+  settings.theme = b.dataset.themeV; saveSettings(); applyTheme(); renderSettings();
+  if (currentView === 'write') nextWrite();                    // перекрасить прописи под новую тему
 };
+$('#guideBtn').onclick = () => { $('#setDlg').close(); openGuide(); };
+$('#tipsBtn').onclick = () => { $('#setDlg').close(); settings.tips = {}; saveSettings(); toast('Подсказки снова включены'); showView(currentView === 'lesson' ? 'lessons' : currentView); };
 
 /* ---------- Меню карточки: убрать из колоды, изменить, удалить — не уходя со страницы ---------- */
 const menu = document.createElement('div'); menu.className = 'pop-menu'; menu.hidden = true; menu.setAttribute('role', 'menu');
@@ -810,7 +860,7 @@ function finishWrite() {
   st.textContent = tt('Верно! Ошибок: {e}, подсказок: {h}', { e: wq.err, h: wq.hints });
   $('#wHint').hidden = $('#wSkip').hidden = true; $('#wNext').hidden = false;
   log('writes'); log('mistakes', wq.err);
-  if (settings.autoSpeak) { const c = cards.find(x => x.id === wq.id); speak(c.hanzi, c.pinyin); }
+  if (settings.autoSpeak) { const c = cards.find(x => x.id === wq.id); speak(c.hanzi, c.pinyin, true); }
 }
 
 /* ---------- Список ---------- */
@@ -1036,18 +1086,18 @@ async function shareProgress() {
   const S = 1080, cv = document.createElement('canvas'); cv.width = cv.height = S; const x = cv.getContext('2d');
   const known = cards.filter(c => c.known).length, st = streak();
   const sample = cards.filter(c => c.known && [...c.hanzi].length === 1).slice(-6).map(c => c.hanzi);
-  x.fillStyle = '#EFF3F1'; x.fillRect(0, 0, S, S);
+  x.fillStyle = '#1E42C8'; x.fillRect(0, 0, S, S);
   x.fillStyle = '#FFFFFF'; roundRect(x, 60, 60, S - 120, S - 120, 56); x.fill();
   // печать
   x.save(); x.translate(150, 170); x.rotate(-0.06); x.fillStyle = '#C23B2E'; roundRect(x, -50, -64, 100, 128, 16); x.fill();
   x.fillStyle = '#fff'; x.font = '700 46px "LXGW WenKai GB Screen", "Kaiti SC", serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
   x.fillText('汉', 0, -28); x.fillText('字', 0, 30); x.restore();
-  x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillStyle = '#17201C'; x.font = '600 44px Onest, system-ui, sans-serif'; x.fillText('HanziCards', 230, 186);
-  x.textAlign = 'center'; x.fillStyle = '#1E6B52'; x.font = '700 260px Onest, system-ui, sans-serif'; x.fillText(String(known), S / 2, 560);
-  x.fillStyle = '#17201C'; x.font = '500 52px Onest, system-ui, sans-serif'; x.fillText(tt('иероглифов уже знаю'), S / 2, 650);
-  if (st) { x.fillStyle = '#B07A12'; x.font = '600 44px Onest, system-ui, sans-serif'; x.fillText(tt('Серия: {n} дн.', { n: st }), S / 2, 730); }
-  if (sample.length) { x.fillStyle = '#65726C'; x.font = '400 72px "LXGW WenKai GB Screen", "Kaiti SC", serif'; x.fillText(sample.join('  '), S / 2, 850); }
-  x.fillStyle = '#65726C'; x.font = '400 34px Onest, system-ui, sans-serif'; x.fillText(location.host + location.pathname.replace(/\/$/, ''), S / 2, 950);
+  x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillStyle = '#0E1B3D'; x.font = '600 44px Onest, system-ui, sans-serif'; x.fillText('HanziCards', 230, 186);
+  x.textAlign = 'center'; x.fillStyle = '#1E42C8'; x.font = '700 260px Geologica, system-ui, sans-serif'; x.fillText(String(known), S / 2, 560);
+  x.fillStyle = '#0E1B3D'; x.font = '500 52px Onest, system-ui, sans-serif'; x.fillText(tt('иероглифов уже знаю'), S / 2, 650);
+  if (st) { x.fillStyle = '#B4530A'; x.font = '600 44px Onest, system-ui, sans-serif'; x.fillText(tt('Серия: {n} дн.', { n: st }), S / 2, 730); }
+  if (sample.length) { x.fillStyle = '#5B6785'; x.font = '400 72px "LXGW WenKai GB Screen", "Kaiti SC", serif'; x.fillText(sample.join('  '), S / 2, 850); }
+  x.fillStyle = '#5B6785'; x.font = '400 34px Onest, system-ui, sans-serif'; x.fillText(location.host + location.pathname.replace(/\/$/, ''), S / 2, 950);
   const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
   const file = new File([blob], 'hanzicards.png', { type: 'image/png' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], text: tt('Учу китайский в HanziCards') }); return; } catch {} }
@@ -1087,7 +1137,7 @@ function renderPremium() {
       : `<button class="btn primary" data-padd="${d.id}">${have ? tt('Добавить недостающие') : tt('Добавить в мои карточки')}</button>`;
     return `<div class="form deck premium-deck">
       <div class="deck-top"><div class="deck-badge prem">${esc(d.short)}</div>
-        <div><h2>${esc(L(d.title))} ${prem ? '' : '<span class="lock" aria-hidden="true">🔒</span>'}</h2><p class="muted">${esc(L(d.desc))}</p></div></div>
+        <div><h2>${esc(L(d.title))} ${prem ? '' : '<svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'}</h2><p class="muted">${esc(L(d.desc))}</p></div></div>
       <div><div class="meter"><i style="width:${have ? known / d.count * 100 : 0}%"></i></div>
         <div class="deck-meta">${tt('В колоде слов: {a} · добавлено: {b} · выучено: {c}', { a: d.count, b: have, c: known })}</div></div>
       <div class="row">${btn}${have ? `<button class="btn danger" data-rm="${d.id}">${tt('Убрать колоду')}</button>` : ''}</div></div>`;
@@ -1177,7 +1227,7 @@ function renderMyDecks() {
         <button class="btn small" data-ud-rename="${esc(d.id)}">${tt('Переименовать')}</button>
         <button class="btn small danger" data-ud-del="${esc(d.id)}">${tt('Удалить колоду')}</button>
       </div></div>`;
-  }).join('') : `<p class="muted">${tt('У вас пока нет своих колод. Создайте первую и добавляйте в неё слова через «Выбрать» на вкладке «Карточки».')}</p>`;
+  }).join('') : `<p class="muted">${tt('У вас пока нет своих колод. Создайте первую и добавляйте в неё слова через «Выбрать» на вкладке «Слова».')}</p>`;
 }
 $('#newDeckForm').onsubmit = e => {
   e.preventDefault();
@@ -1252,12 +1302,14 @@ const wtx = w => w.tr[settings.lang] || w.tr.ru;
 const pys = str => String(str).split(/(\s+|[.?!,，。？])/).map(p => /^[\s.?!,，。？]*$/.test(p) ? esc(p) : py(p)).join('');
 let ls = null;                                           // текущее прохождение урока
 function audioOK() {
+  if (settings.mute) return false;
   if (audioIdx) return true;
   if (!('speechSynthesis' in window)) return false;
   const v = speechSynthesis.getVoices();
   return !v.length || v.some(x => /^zh/i.test(x.lang));
 }
 
+const LESSON_SIGN = { l1: '名', l2: '家', l3: '茶', l4: '日', l5: '车', l6: '早' };
 function renderLessons() {
   const box = $('#lessonsBody');
   if (!Array.isArray(window.LESSONS)) {
@@ -1273,7 +1325,7 @@ function renderLessons() {
   box.innerHTML = toneCard + (LESSONS.length ? LESSONS.map((l, i) => {
     const pr = lessonProgress[l.id], stars = pr ? pr.stars : 0;
     return `<div class="form deck lesson-card">
-      <div class="deck-top"><div class="deck-badge">${i + 1}</div>
+      <div class="deck-top"><div class="deck-badge" aria-hidden="true">${esc(LESSON_SIGN[l.id] || [...l.words[0]][0])}</div>
         <div><h2>${esc(L(l.title))}</h2><p class="muted">${esc(L(l.desc))}</p></div></div>
       <div class="lesson-meta"><span class="stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</span>
         <span class="muted">${tt('Слов: {n}', { n: l.words.length })} · ${tt('Предложений: {n}', { n: l.sentences.length })}</span></div>
@@ -1293,6 +1345,7 @@ const plain = s => [...s].map(ch => BASE[ch.toLowerCase()] || ch.toLowerCase()).
 const sylls = p => String(p).replace(/['’\s]/g, '').match(SYL) || [];
 let tq = null;
 function startTones() {
+  if (settings.mute) return toast('Для этой тренировки нужен звук', null, { label: 'Включить', fn: () => { setMute(false); startTones(); } });
   const ok = w => { const ss = sylls(w.pinyin); if (!ss.length || ss.length > 3 || ss.join('').length !== w.pinyin.replace(/['’\s]/g, '').length) return false;
     const t = ss.map(toneOf); return !t.some((x, i) => x === 3 && t[i + 1] === 3) && !/[一不]/.test(w.hanzi) && (!audioIdx || audioKey(w.hanzi, w.pinyin)); };
   const mine = cards.filter(c => c.known && ok(c));
@@ -1319,7 +1372,7 @@ function toneQ() {
       <div class="tone-btns">${[1, 2, 3, 4, 5].map(t => `<button class="tone-b" data-t="${t}" aria-label="${t === 5 ? tt('лёгкий') : t}"><span class="tmark">${['', 'ˉ', 'ˊ', 'ˇ', 'ˋ', '·'][t]}</span>${t === 5 ? '0' : t}</button>`).join('')}</div></div>`).join('')}</div>
     <div class="build-fb" id="tFb"></div>
     <div class="row center"><button class="btn primary wide" id="tCheck" disabled>${tt('Проверить')}</button></div>`;
-  setTimeout(() => speak(w.hanzi, w.pinyin), 250);
+  setTimeout(() => speak(w.hanzi, w.pinyin, true), 250);
   $('#lessonArea').onclick = toneClick;
 }
 function toneClick(e) {
@@ -1349,7 +1402,7 @@ function toneClick(e) {
     $('#tFb').className = 'build-fb ' + (allOk ? 'ok' : 'bad');
     $('#tFb').innerHTML = `<div class="pinyin">${py(w.pinyin)}</div>${allOk ? tt('Верно!') : tt('Правильно так')}`;
     $('#tCheck').outerHTML = `<button class="btn primary wide" id="tNext">${tt('Дальше')}</button>`;
-    speak(w.hanzi, w.pinyin);
+    speak(w.hanzi, w.pinyin, true);
   }
 }
 function toneResult() {
@@ -1398,7 +1451,7 @@ $('#lessonExit').onclick = () => {
 function stageIntro() {
   const a = $('#lessonArea');
   a.innerHTML = `<h3 class="game-title">${tt('Ключевые слова')}</h3>
-    ${ls.audio ? '' : `<p class="muted">${tt('Озвучка недоступна на этом устройстве — игры со звуком пропущены.')}</p>`}
+    ${ls.audio ? '' : `<p class="muted">${tt(settings.mute ? 'Звук выключен — игры на слух пропущены.' : 'Озвучка недоступна на этом устройстве — игры со звуком пропущены.')}</p>`}
     <ul class="list">${ls.words.map(w => `<li class="item"><div class="h">${esc(w.hanzi)}</div>
       <div><div class="p">${py(w.pinyin)}</div><div class="t">${esc(wtx(w))}</div></div>
       <div class="actions"><button class="btn small" data-say="${esc(w.hanzi)}">${tt('Звук')}</button></div></li>`).join('')}</ul>
@@ -1434,7 +1487,7 @@ function matchClick(e) {
   const m = ls.m, b = e.target.closest('.tile-btn');
   if (!b || m.lock || b.classList.contains('done')) return;
   const side = b.dataset.side, k = b.dataset.k;
-  if ((side === 'R' && m.mode === 'audio') || (side === 'L' && m.mode !== 'audio')) speak(k);
+  if ((side === 'R' && m.mode === 'audio') || (side === 'L' && m.mode !== 'audio')) speak(k, null, side === 'L');
   if (m.sel[side]) m.sel[side].classList.remove('sel');
   m.sel[side] = b; b.classList.add('sel');
   const a = m.sel.L, c = m.sel.R; if (!a || !c) return;
@@ -1489,7 +1542,7 @@ function listenQ() {
     options, answer: w.hanzi, game: 'listen', word: w.hanzi,
     after: () => { q.i++; q.i < q.list.length ? listenQ() : lessonNext(); }
   });
-  setTimeout(() => speak(w.hanzi), 300);
+  setTimeout(() => speak(w.hanzi, null, true), 300);
 }
 
 /* 3. Пропущенное слово */
@@ -1505,7 +1558,7 @@ function gapQ() {
     head: `<h3 class="game-title">${tt('Пропущенное слово')} <span class="muted">· ${tt('Вопрос {a} из {b}', { a: q.i + 1, b: q.list.length })}</span></h3>`,
     prompt: `<p class="muted">${tt('Выберите слово, которого не хватает')}</p><div class="sentence-zh">${sent}</div><div class="ru">${esc(L(s.tr))}</div>`,
     options, answer: ans, game: 'gap', word: ans,
-    onOk: () => { const bl = $('#gapBlank'); bl.textContent = ans; bl.classList.add('filled'); if (ls.audio) speak(s.zh.join('') ); },
+    onOk: () => { const bl = $('#gapBlank'); bl.textContent = ans; bl.classList.add('filled'); if (ls.audio) speak(s.zh.join(''), null, true); },
     after: () => { q.i++; q.i < q.list.length ? gapQ() : lessonNext(); }
   });
 }
@@ -1551,7 +1604,7 @@ function buildCheck() {
   if (b.ans.every((t, k) => t.t === s.zh[k])) {
     b.solved = true;
     const g = ls.g.build; g.total++; if (!b.failed && !b.hinted) g.ok++;
-    if (ls.audio) speak(s.zh.join(''));
+    if (ls.audio) speak(s.zh.join(''), null, true);
   } else {
     b.failed = true; b.msg = 'bad'; ls.g.build.mistakes++;
     s.zh.forEach(t => { if (ls.wordSet.has(t)) ls.missed.add(t); });
@@ -1629,17 +1682,11 @@ const applyBig = () => document.documentElement.classList.toggle('big', !!settin
 
 /* ---------- Тема: авто / светлая / тёмная ---------- */
 const THEMES = ['auto', 'light', 'dark'];
-const THEME_NAMES = { auto: 'Тема: как в системе', light: 'Тема: светлая', dark: 'Тема: тёмная' };
 function applyTheme() {
   if (!THEMES.includes(settings.theme)) settings.theme = 'auto';
   if (settings.theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = settings.theme;
-  const b = $('#themeBtn'); b.dataset.t = settings.theme; b.title = tt(THEME_NAMES[settings.theme]); b.setAttribute('aria-label', b.title);
-  $('#helpBtn').title = tt('Справка и подсказки'); $('#helpBtn').setAttribute('aria-label', $('#helpBtn').title);
+  const h = $('#helpBtn'); h.title = tt('Настройки'); h.setAttribute('aria-label', h.title); $('#setClose').setAttribute('aria-label', tt('Закрыть'));
 }
-$('#themeBtn').onclick = () => {
-  settings.theme = THEMES[(THEMES.indexOf(settings.theme) + 1) % 3]; saveSettings(); applyTheme();
-  if (currentView === 'write') nextWrite();                    // перекрасить прописи под новую тему
-};
 
 /* ---------- Переключатель языка ---------- */
 function applyStatic() {
@@ -1647,7 +1694,7 @@ function applyStatic() {
   document.title = tt('Иероглифы — карточки');
   document.querySelectorAll('[data-i18n]').forEach(el => { el.dataset.src ??= el.textContent.trim(); el.textContent = tt(el.dataset.src); });
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.dataset.srcph ??= el.getAttribute('placeholder'); el.setAttribute('placeholder', tt(el.dataset.srcph)); });
-  updateLangUI(); applyTheme(); applyBig();
+  applyTheme(); applyBig(); updateSoundUI(); $('#pageTitle').textContent = tt(TITLES[currentView]);
   $('#formTitle').textContent = tt(editingId ? 'Редактирование' : 'Новая карточка');
   $('#fSubmit').textContent = tt(editingId ? 'Сохранить' : 'Добавить');
   fillDeckFilter(); fillListDeck();
@@ -1656,6 +1703,7 @@ function setLang(l) {
   if (!LANGS[l]) return;
   settings.lang = l; saveSettings(); applyStatic();
   if (currentView === 'study') { flipped = revealed = false; renderStudy(); }
+  else if (currentView === 'home') renderHome();
   else if (currentView === 'list') renderList();
   else if (currentView === 'decks') renderDecks();
   else if (currentView === 'stats') renderStats();
@@ -1664,34 +1712,6 @@ function setLang(l) {
   else if (currentView === 'lesson' && ls && ['intro', 'result'].includes(ls.stages[ls.stage])) renderLesson();
   else if (currentView === 'write') nextWrite();
 }
-// выпадающий список языков
-function buildLangMenu() {
-  $('#langMenu').innerHTML = Object.entries(LANGS).map(([k, n]) =>
-    `<button class="lang-opt" role="option" data-lang="${k}"><span>${esc(n)}</span><span class="chk" aria-hidden="true"></span></button>`).join('');
-}
-function updateLangUI() {
-  $('#langCur').textContent = LANGS[settings.lang];
-  $('#langBtn').setAttribute('aria-label', tt('Язык'));
-  document.querySelectorAll('.lang-opt').forEach(b => {
-    const on = b.dataset.lang === settings.lang;
-    b.classList.toggle('active', on); b.setAttribute('aria-selected', on);
-  });
-}
-function toggleLangMenu(open) {
-  const m = $('#langMenu'); open = open ?? m.hidden;
-  m.hidden = !open; $('#langBtn').setAttribute('aria-expanded', open);
-  if (open) (m.querySelector('.active') || m.firstElementChild).focus();
-}
-$('#langBtn').onclick = () => toggleLangMenu();
-$('#langMenu').onclick = e => {
-  const b = e.target.closest('[data-lang]'); if (!b) return;
-  setLang(b.dataset.lang); toggleLangMenu(false); $('#langBtn').focus();
-};
-document.addEventListener('click', e => { if (!e.target.closest('#langSw')) toggleLangMenu(false); });
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !$('#langMenu').hidden) { toggleLangMenu(false); $('#langBtn').focus(); }
-});
-
 /* ---------- Связь с auth.js: снимок данных и применение данных из аккаунта ---------- */
 function snapshot() {
   return {
@@ -1729,11 +1749,68 @@ window.App = { snapshot, applyData, onWrite: f => writeHooks.push(f), tt, toast,
   },
   goal, streak, dueCount, renderToday };
 
+/* ---------- Главный экран: что делать сегодня ---------- */
+const hardCards = () => cards.filter(c => c.lapses && (c.lapses.f || 0) + (c.lapses.r || 0) >= 2).sort((a, b) => (b.lapses.f + b.lapses.r) - (a.lapses.f + a.lapses.r)).slice(0, 20);
+function wordOfDay() {
+  const pool = DECKS[0] ? DECKS[0].cards : []; if (!pool.length) return null;
+  const n = Math.floor(new Date(dayKey()).getTime() / 864e5), [h, p, tr] = pool[(n * 37) % pool.length];
+  return { hanzi: h, pinyin: p, tr };
+}
+function renderHome() {
+  const box = $('#homeBody');
+  if (!cards.length) return renderWelcome(box);
+  box.onclick = null;
+  const mine = cards.filter(inDeck), due = dueCount(), fresh = mine.filter(c => !c[kf()]).length;
+  const nNew = settings.batch ? Math.min(settings.batch, fresh) : fresh, done = todayStat().reviews || 0, g = goal(), st = streak();
+  const title = due && nNew ? tt('Повторить: {a}, новых: {b}', { a: due, b: nNew }) : due ? tt('Повторить: {n}', { n: due }) : nNew ? tt('Новых слов: {n}', { n: nNew }) : tt('На сегодня всё');
+  const titleH = esc(title).replace(/: /g, ':\u00a0');
+  const sub = done >= g ? tt('Цель дня выполнена! Серия: {n} дн.', { n: st }) : done ? tt('До цели дня осталось: {n}', { n: g - done }) : tt(st ? 'Ответьте на {n} карточек, чтобы продлить серию' : 'Ответьте на {n} карточек, чтобы начать серию', { n: g });
+  const week = Array.from({ length: 7 }, (_, k) => 6 - k).map(i => {
+    const d = new Date(); d.setDate(d.getDate() - i); const x = stats.days[dayKey(i)] || {};
+    const wd = settings.lang === 'kk' ? ['Жс', 'Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб'][d.getDay()] : d.toLocaleDateString(settings.lang, { weekday: 'short' });
+    return `<li class="${active(i) ? 'full' : x.reviews || x.writes ? 'some' : ''}${i ? '' : ' now'}" style="--p:${Math.min(1, (x.reviews || 0) / g)}"><i>${active(i) ? '<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4 8-9"/></svg>' : ''}</i><span>${esc(wd)}</span></li>`;
+  }).join('');
+  const nl = LESSONS.find(l => !lessonProgress[l.id]) || LESSONS.find(l => (lessonProgress[l.id] || {}).stars < 3), hard = hardCards(), w = wordOfDay(), tb = lessonProgress.__tones;
+  const tile = (attr, cls, sign, name, text) => `<button class="do ${cls}" ${attr}><span class="do-sign" aria-hidden="true">${sign}</span><span class="do-name">${name}</span><span class="do-text">${text}</span></button>`;
+  const decks = [...DECKS, ...PREMIUM].map(d => { const m = cards.filter(c => c.deck === d.id); return m.length ? { id: d.id, name: d.short === '2021' ? L(d.title) : d.short, n: m.length, k: m.filter(c => c.known).length } : null; })
+    .concat(userDecks.map(d => { const m = cards.filter(c => (c.udecks || []).includes(d.id)); return m.length ? { id: d.id, name: d.name, n: m.length, k: m.filter(c => c.known).length } : null; })).filter(Boolean);
+  box.innerHTML = `
+    <section class="hero">
+      <div class="hero-txt"><h2>${titleH}</h2><p>${sub}</p>
+        <button class="btn hero-btn" id="homeGo">${tt(done ? 'Продолжить' : due || nNew ? 'Начать' : 'Повторить все досрочно')}</button></div>
+      <div class="hero-ring" style="--p:${Math.min(1, done / g)}"><b>${done}</b><span>${tt('из {n}', { n: g })}</span></div>
+    </section>
+    <div class="home-grid">
+      <section class="box week-box"><div class="box-head"><h3>${st ? tt('Серия: {n} дн.', { n: st }) : tt('Эта неделя')}</h3></div><ol class="week">${week}</ol></section>
+      ${w ? `<section class="box wod"><div><h3>${tt('Слово дня')}</h3><div class="pinyin">${py(w.pinyin)}</div><p>${esc(wtx(w))}</p></div>
+        <button class="wod-h" id="wodSay" aria-label="${tt('Озвучить')}: ${esc(w.hanzi)}">${esc(w.hanzi)}</button></section>` : ''}
+    </div>
+    <h3 class="home-h">${tt('Чем ещё заняться')}</h3>
+    <div class="dos">
+      ${nl ? tile(`data-home-lesson="${nl.id}"`, 'c1', LESSON_SIGN[nl.id] || '课', tt('Урок «{name}»', { name: esc(L(nl.title)) }), esc(L(nl.desc))) : ''}
+      ${tile('data-home-tones', 'c2', 'ǎ', tt('Тренировка тонов'), tb ? tt('Лучший результат: {n}%', { n: tb.best }) : tt('10 слов за раунд'))}
+      ${tile('data-go="write"', 'c3', '永', tt('Прописи'), tt('Рисуйте иероглифы по чертам'))}
+      ${hard.length ? tile('data-home-hard', 'c4', '难', tt('Трудные слова: {n}', { n: hard.length }), tt('Те, что вы забывали чаще всего')) : tile('data-home-dict', 'c4', '新', tt('Добавить слово'), tt('Найдите его в словаре'))}
+    </div>
+    <h3 class="home-h">${tt('Колоды')}</h3>
+    <div class="box home-decks">${decks.map(d => `<button data-home-deck="${esc(d.id)}"><span class="hd-name">${esc(d.name)}</span><span class="meter"><i style="width:${d.k / d.n * 100}%"></i></span><span class="hd-n">${d.k} / ${d.n}</span></button>`).join('')}
+      <button class="hd-all" data-go="decks">${tt('Все колоды')}</button></div>`;
+  $('#homeGo').onclick = () => { if (!due && !nNew) { includeKnown = true; $('#includeKnown').checked = true; } showView('study'); };
+  if (w) { prefetchAudio(w.hanzi, w.pinyin); $('#wodSay').onclick = () => speak(w.hanzi, w.pinyin); }
+  box.onclick = e => {
+    const h = k => e.target.closest(`[data-home-${k}]`); let b;
+    if ((b = h('lesson'))) startLesson(b.dataset.homeLesson);
+    else if (h('tones')) startTones();
+    else if (h('hard')) { practiceSel = hardCards().map(c => c.id); practiceLearned = false; showView('study'); }
+    else if (h('dict')) { showView('list'); $('#addBox').open = true; setTimeout(() => { const q = $('#dictQ'); if (q) q.focus(); }, 60); }
+    else if ((b = h('deck'))) { settings.deck = b.dataset.homeDeck; saveSettings(); showView('study'); }
+  };
+}
+
 /* ---------- Старт ---------- */
-buildLangMenu();
 applyStatic();
 updateCount();
-showView('study');
+showView('home');
 // Напоминание о резервной копии для тех, кто учится без аккаунта (не чаще раза в неделю)
 setTimeout(() => {
   const loggedIn = window.Auth && window.Auth.user, now = Date.now(), week = 7 * 864e5;

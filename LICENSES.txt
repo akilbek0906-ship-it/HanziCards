@@ -1,0 +1,21 @@
+Данные, которые использует HanziCards / Data sources used by HanziCards
+
+dict.json — словарь, выборка из CC-CEDICT (https://cc-cedict.org).
+  Лицензия: Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0).
+  Этот файл распространяется на тех же условиях.
+
+hanzi.json — разбор иероглифов, выборка из dictionary.txt проекта Make Me a Hanzi
+  (https://github.com/skishore/makemeahanzi), производного от Unihan и CJKlib.
+  Лицензия: GNU Lesser General Public License, версия 3 или новее (https://www.gnu.org/licenses/lgpl-3.0.html).
+
+Списки слов HSK — по силлабусу экзамена HSK, опубликованному в ноябре 2025 года
+  (данные: пакет npm hsk3.1-syllabus, лицензия MIT). Переводы на русский и французский — HanziCards.
+
+Озвучка (папка audio) — записи живых дикторов Yue Tan и Chen Wang:
+  Audio-CMN (https://github.com/hugolpz/audio-cmn/) (CC BY-SA 4.0, 2015),
+  Chen Wang, Yue Tan, Nicolas Vion, Hugo Pierre Lopez.
+  Изменения: обрезана тишина, выровнена громкость, часть составных слов склеена из отдельных записей,
+  файлы объединены в пачки. Обработанные записи распространяются на тех же условиях (CC BY-SA 4.0).
+  18 слов, которых нет в Audio-CMN, и предложения уроков синтезированы моделью Kokoro (Apache-2.0).
+
+Порядок черт — Hanzi Writer (MIT) и hanzi-writer-data (Arphic Public License).
